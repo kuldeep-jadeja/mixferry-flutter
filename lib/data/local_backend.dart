@@ -1,0 +1,495 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
+
+import '../core/match.dart';
+import 'backend.dart';
+import 'errors.dart';
+import 'models.dart';
+import 'spotify_reader.dart';
+import 'youtube_search.dart';
+
+class _List {
+  _List({
+    required this.id,
+    this.spotifyId,
+    this.title,
+    this.madeBy,
+    this.imageUrl,
+    this.status = ImportStatus.queued,
+    this.error,
+    this.sourceTotal,
+    List<String>? trackIds,
+  }) : trackIds = trackIds ?? [];
+
+  factory _List.fromJson(Map<String, dynamic> j) => _List(
+    id: j['id'] as String,
+    spotifyId: j['spotify_id'] as String?,
+    title: j['title'] as String?,
+    madeBy: j['made_by'] as String?,
+    imageUrl: j['image_url'] as String?,
+    status: ImportStatus.values.byName(j['status'] as String),
+    error: j['error'] as String?,
+    sourceTotal: j['source_total'] as int?,
+    trackIds: (j['tracks'] as List).cast<String>(),
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'spotify_id': spotifyId,
+    'title': title,
+    'made_by': madeBy,
+    'image_url': imageUrl,
+    'status': status.name,
+    'error': error,
+    'source_total': sourceTotal,
+    'tracks': trackIds,
+  };
+
+  final String id;
+  final String? spotifyId;
+  String? title;
+  String? madeBy;
+  String? imageUrl;
+  ImportStatus status;
+  String? error;
+  int? sourceTotal;
+  List<String> trackIds;
+}
+
+class _Saved {
+  _Saved(this.at, this.results);
+  final DateTime at;
+  final List<Track> results;
+}
+
+/// Keeps the library in a file on this phone, and does the work of the original's server and worker:
+/// it reads playlists from Spotify and finds the songs on YouTube, one request at a time.
+class LocalBackend implements Backend {
+  LocalBackend._(this._file, http.Client client, this._rest)
+    : _spotify = SpotifyReader(client),
+      _youtube = YouTubeSearch(client);
+
+  /// [rest] is the time between two songs. Google blocks an address that searches too fast.
+  static Future<LocalBackend> open(
+    File file, {
+    http.Client? client,
+    Duration rest = const Duration(seconds: 3),
+  }) async {
+    final backend = LocalBackend._(file, client ?? http.Client(), rest);
+    await backend._load();
+    // Go on with what was not finished when the app was closed.
+    for (final list in backend._lists.where((l) => l.status == ImportStatus.queued)) {
+      unawaited(backend._import(list));
+    }
+    backend._wake();
+    return backend;
+  }
+
+  final File _file;
+  final SpotifyReader _spotify;
+  final YouTubeSearch _youtube;
+  final Duration _rest;
+
+  /// Newest first.
+  final _lists = <_List>[];
+  final _tracks = <String, Track>{};
+  final _searches = <String, _Saved>{};
+
+  static const _searchLife = Duration(days: 7);
+  static const _maxSongs = 2000;
+  static const _maxPlaylists = 100;
+  static const _maxAttempts = 3;
+  static const _longestPause = Duration(hours: 1);
+
+  @override
+  bool get onDevice => true;
+  @override
+  Accounts? get accounts => null;
+
+  // Storage --------------------------------------------------------------------
+
+  Future<void> _load() async {
+    if (!await _file.exists()) return;
+    try {
+      final data = jsonDecode(await _file.readAsString()) as Map<String, dynamic>;
+      final lists = [for (final l in data['playlists'] as List) _List.fromJson(l)];
+      final tracks = [for (final t in data['tracks'] as List) Track.fromJson(t)];
+      _lists.addAll(lists);
+      _tracks.addEntries(tracks.map((t) => MapEntry(t.id, t)));
+      final oldest = DateTime.now().subtract(_searchLife);
+      (data['searches'] as Map<String, dynamic>).forEach((query, s) {
+        final at = DateTime.parse(s['at'] as String);
+        if (at.isBefore(oldest)) return;
+        _searches[query] = _Saved(at, [for (final t in s['results'] as List) Track.fromJson(t)]);
+      });
+    } catch (e) {
+      debugPrint('The library file cannot be read: $e');
+      // Set it aside instead of writing over it.
+      await _file.rename('${_file.path}.damaged');
+      _lists.clear();
+      _tracks.clear();
+      _searches.clear();
+    }
+  }
+
+  Timer? _saveTimer;
+  Future<void> _writing = Future.value();
+
+  /// Many small changes become one write.
+  void _changed() => _saveTimer ??= Timer(const Duration(milliseconds: 400), () => unawaited(flush()));
+
+  /// Write now, for example because the app goes to the background.
+  Future<void> flush() {
+    _saveTimer?.cancel();
+    _saveTimer = null;
+    return _writing = _writing.then((_) async {
+      final text = jsonEncode({
+        'playlists': _lists,
+        'tracks': _tracks.values.toList(),
+        'searches': {
+          for (final MapEntry(:key, :value) in _searches.entries)
+            key: {'at': value.at.toIso8601String(), 'results': value.results},
+        },
+      });
+      try {
+        // A full copy first, so that a crash cannot leave half a library.
+        final copy = File('${_file.path}.new');
+        await copy.writeAsString(text, flush: true);
+        await copy.rename(_file.path);
+      } on FileSystemException catch (e) {
+        debugPrint('The library could not be saved: $e');
+      }
+    });
+  }
+
+  // Reading --------------------------------------------------------------------
+
+  @override
+  Future<List<Playlist>> fetchLibrary() async => [
+    for (final l in _lists)
+      () {
+        final tracks = [for (final id in l.trackIds) _tracks[id]!];
+        return Playlist(
+          id: l.id,
+          spotifyId: l.spotifyId,
+          title: l.title,
+          madeBy: l.madeBy,
+          // A playlist without its own picture shows the one of its first song.
+          imageUrl: l.imageUrl ?? tracks.map((t) => t.imageUrl).nonNulls.firstOrNull,
+          status: l.status,
+          error: l.error,
+          sourceTotal: l.sourceTotal,
+          tracks: tracks.length,
+          pending: tracks.where((t) => t.status == TrackStatus.pending).length,
+          noMatch: tracks.where((t) => t.status == TrackStatus.noMatch).length,
+        );
+      }(),
+  ];
+
+  @override
+  Future<List<Track>> fetchTracks(String playlistId) async {
+    final list = _lists.where((l) => l.id == playlistId).firstOrNull;
+    return [for (final id in list?.trackIds ?? const <String>[]) _tracks[id]!];
+  }
+
+  // Playlists ------------------------------------------------------------------
+
+  static final _random = Random.secure();
+  static String _newId() =>
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_random.nextInt(1 << 32).toRadixString(36)}';
+
+  _List _own(String id) => _lists.firstWhere(
+    (l) => l.id == id && l.spotifyId == null,
+    orElse: () => throw const UserError('Playlist not found'),
+  );
+
+  static String _checkTitle(String title) {
+    final name = title.trim();
+    if (name.isEmpty || name.length > 100) throw const UserError('Type 1 to 100 characters');
+    return name;
+  }
+
+  @override
+  Future<String> createPlaylist(String title) async {
+    final name = _checkTitle(title);
+    if (_lists.where((l) => l.spotifyId == null).length >= _maxPlaylists) {
+      throw const UserError('You can have $_maxPlaylists playlists of your own');
+    }
+    final list = _List(id: _newId(), title: name, status: ImportStatus.imported);
+    _lists.insert(0, list);
+    _changed();
+    return list.id;
+  }
+
+  @override
+  Future<void> renamePlaylist(String id, String title) async {
+    _own(id).title = _checkTitle(title);
+    _changed();
+  }
+
+  @override
+  Future<void> removePlaylist(String id) async {
+    _lists.removeWhere((l) => l.id == id);
+    // Matched songs stay, so that bringing them over again is instant.
+    final used = {for (final l in _lists) ...l.trackIds};
+    _tracks.removeWhere((id, t) => !t.canPlay && !used.contains(id));
+    _changed();
+  }
+
+  @override
+  Future<bool> addTrack(String playlistId, String trackId) async {
+    final list = _own(playlistId);
+    final track = _tracks[trackId];
+    if (track == null) throw const UserError('Song not found');
+    // The same video can be two tracks: one from Spotify and one from a search.
+    final isThere = list.trackIds.any(
+      (id) => id == trackId || (track.canPlay && _tracks[id]!.youtubeId == track.youtubeId),
+    );
+    if (isThere) return false;
+    if (list.trackIds.length >= _maxSongs) {
+      throw const UserError('A playlist can have $_maxSongs songs');
+    }
+    list.trackIds.add(trackId);
+    _changed();
+    return true;
+  }
+
+  @override
+  Future<bool> addSearchResult(String playlistId, String searchId, String youtubeId) async {
+    final song = _searches[searchId]?.results.where((t) => t.youtubeId == youtubeId).firstOrNull;
+    if (song == null) {
+      throw const UserError('These results are too old. Search again, then add the song.');
+    }
+    _tracks[song.id] ??= song;
+    return addTrack(playlistId, song.id);
+  }
+
+  @override
+  Future<void> removeTrack(String playlistId, String trackId) async {
+    _own(playlistId).trackIds.remove(trackId);
+    _changed();
+  }
+
+  @override
+  Future<void> moveTrack(String playlistId, String trackId, String? beforeId) async {
+    final ids = _own(playlistId).trackIds;
+    if (!ids.contains(trackId) || (beforeId != null && !ids.contains(beforeId))) {
+      throw const UserError('The playlist was changed somewhere else. Try again.');
+    }
+    if (trackId == beforeId) return;
+    ids.remove(trackId);
+    ids.insert(beforeId == null ? ids.length : ids.indexOf(beforeId), trackId);
+    _changed();
+  }
+
+  // Import ---------------------------------------------------------------------
+
+  @override
+  Future<String> requestImport(String spotifyId) async {
+    var list = _lists.where((l) => l.spotifyId == spotifyId).firstOrNull;
+    if (list != null && list.status == ImportStatus.queued) return list.id;
+    if (list == null) {
+      list = _List(id: _newId(), spotifyId: spotifyId);
+      _lists.insert(0, list);
+    } else {
+      list
+        ..status = ImportStatus.queued
+        ..error = null;
+    }
+    _changed();
+    unawaited(_import(list));
+    return list.id;
+  }
+
+  Future<void> _import(_List list) async {
+    for (var attempt = 1; ; attempt++) {
+      try {
+        final found = await _spotify.read(list.spotifyId!);
+        // The user may have removed the playlist while it was being read.
+        if (_lists.contains(list)) _finishImport(list, found);
+        return;
+      } catch (e) {
+        debugPrint('Import failed, attempt $attempt: $e');
+        if (!_lists.contains(list)) return;
+        if (e is PermanentError || attempt >= _maxAttempts) {
+          list
+            ..status = ImportStatus.failed
+            ..error = isConnectionError(e)
+                ? 'Spotify could not be reached. Check your connection.'
+                : errorText(e);
+          _changed();
+          return;
+        }
+        await Future<void>.delayed(e is SlowDownError ? e.pause : _rest * attempt);
+      }
+    }
+  }
+
+  void _finishImport(_List list, ImportedPlaylist found) {
+    list
+      ..status = ImportStatus.imported
+      ..error = null;
+    _changed();
+    // An incomplete answer must not shorten a longer list that is already stored.
+    if (found.total == null && found.tracks.length < list.trackIds.length) return;
+
+    final known = <String, List<Track>>{};
+    for (final t in _tracks.values.where((t) => t.canPlay && t.songKey != null)) {
+      (known[t.songKey!] ??= []).add(t);
+    }
+    for (final track in found.tracks) {
+      // A refresh gives songs without a match another try.
+      if (_tracks[track.id]?.canPlay ?? false) continue;
+      // The same recording may already be matched under another Spotify id.
+      final same = known[track.songKey]
+          ?.where((t) => (t.durationMs - track.durationMs).abs() <= 3000)
+          .firstOrNull;
+      _tracks[track.id] = same == null
+          ? track
+          : track.resolved(
+              TrackStatus.matched,
+              youtubeId: same.youtubeId,
+              album: same.album,
+              imageUrl: same.imageUrl,
+            );
+      _attempts.remove(track.id);
+    }
+    list
+      ..title = found.title
+      ..madeBy = found.madeBy
+      ..imageUrl = found.imageUrl
+      ..sourceTotal = found.total
+      ..trackIds = [for (final t in found.tracks) t.id];
+    _wake();
+  }
+
+  // YouTube --------------------------------------------------------------------
+
+  /// Searches that someone is waiting for.
+  final _asked = <String, Completer<List<Track>>>{};
+  final _attempts = <String, int>{};
+  bool _working = false;
+  int _refusals = 0;
+
+  static final _spaces = RegExp(r'\s+');
+
+  @override
+  Future<SearchAnswer> search(String query, {required bool Function() cancelled}) async {
+    final key = query.trim().replaceAll(_spaces, ' ').toLowerCase();
+    if (key.isEmpty || key.length > 100) throw const UserError('Type 1 to 100 characters');
+    final saved = _searches[key];
+    if (saved != null && DateTime.now().difference(saved.at) < _searchLife) {
+      return SearchAnswer(key, saved.results);
+    }
+    final asked = _asked[key] ??= Completer();
+    _wake();
+    return SearchAnswer(key, await asked.future);
+  }
+
+  void _wake() {
+    if (_working) return;
+    _working = true;
+    unawaited(_work());
+  }
+
+  /// The first screen of songs goes first, so a long playlist does not hold up the others.
+  Track? _nextSong() {
+    final oldestFirst = _lists.reversed;
+    final ids = oldestFirst
+        .expand((l) => l.trackIds.take(30))
+        .followedBy(oldestFirst.expand((l) => l.trackIds.skip(30)));
+    Track? tried;
+    for (final id in ids) {
+      final track = _tracks[id]!;
+      if (track.status != TrackStatus.pending) continue;
+      if (!_attempts.containsKey(id)) return track;
+      // One that failed before waits until the others had their turn.
+      tried ??= track;
+    }
+    return tried;
+  }
+
+  /// One request after the other. A search goes before the songs of playlists: someone is waiting for it.
+  Future<void> _work() async {
+    while (true) {
+      final query = _asked.keys.lastOrNull;
+      final song = query == null ? _nextSong() : null;
+      if (query == null && song == null) {
+        // Right here and not after the future ends: work that is added in between would wait forever.
+        _working = false;
+        return;
+      }
+      var pause = _rest;
+      try {
+        await (query != null ? _search(query) : _match(song!));
+        _refusals = 0;
+      } on SlowDownError catch (e) {
+        final wait = e.pause * pow(2, min(_refusals++, 6)).toInt();
+        pause = wait > _longestPause ? _longestPause : wait;
+        debugPrint('YouTube: pausing for ${pause.inMinutes} min');
+      } catch (e) {
+        debugPrint('Search failed: $e');
+        if (query != null) {
+          _asked
+              .remove(query)
+              ?.completeError(
+                isConnectionError(e)
+                    ? const UserError('YouTube could not be reached. Check your connection.')
+                    : const UserError('The search did not work.'),
+              );
+        } else if (isConnectionError(e)) {
+          // Offline says nothing about the song, so it does not cost an attempt.
+          pause = _rest * 3;
+        } else if ((_attempts[song!.id] = (_attempts[song.id] ?? 0) + 1) >= _maxAttempts) {
+          _resolve(song, null);
+        }
+      }
+      await Future<void>.delayed(pause);
+    }
+  }
+
+  Future<void> _search(String query) async {
+    final songs = await _youtube.searchSongs(query);
+    final results = [
+      for (final s in songs)
+        Track(
+          id: 'youtube:${s.videoId}',
+          title: s.title,
+          artists: s.artists,
+          album: s.album,
+          durationMs: s.durationMs,
+          imageUrl: s.imageUrl,
+          status: TrackStatus.matched,
+          youtubeId: s.videoId,
+        ),
+    ];
+    _searches[query] = _Saved(DateTime.now(), results);
+    _changed();
+    _asked.remove(query)?.complete(results);
+  }
+
+  Future<void> _match(Track track) async {
+    final found = await _youtube.findVideo(
+      Song(title: track.title, artists: track.artists, durationMs: track.durationMs),
+    );
+    _resolve(track, found?.candidate);
+  }
+
+  void _resolve(Track track, Candidate? video) {
+    _attempts.remove(track.id);
+    // The playlist may have been removed in the meantime.
+    if (!_tracks.containsKey(track.id)) return;
+    _tracks[track.id] = track.resolved(
+      video == null ? TrackStatus.noMatch : TrackStatus.matched,
+      youtubeId: video?.videoId,
+      album: video?.album,
+      imageUrl: video?.imageUrl,
+    );
+    _changed();
+  }
+}

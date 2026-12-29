@@ -1,0 +1,110 @@
+import 'dart:convert';
+
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+
+typedef FakeSong = ({String id, String title, String artist, int seconds});
+
+const playlistId = '37i9dQZF1DXcBWIGoYBM5M';
+const playlistLink = 'https://open.spotify.com/playlist/$playlistId';
+const songs = <FakeSong>[
+  (id: 'aaaaaaaaaaa', title: 'Yellow', artist: 'Coldplay', seconds: 267),
+  (id: 'bbbbbbbbbbb', title: 'Clocks', artist: 'Coldplay', seconds: 307),
+  (id: 'ccccccccccc', title: 'Halo', artist: 'Beyoncé', seconds: 261),
+];
+
+http.Response _json(Object body) => http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
+
+Map<String, Object?> _run(String text, [String? page]) => {
+  'text': text,
+  if (page != null)
+    'navigationEndpoint': {
+      'browseEndpoint': {
+        'browseEndpointContextSupportedConfigs': {
+          'browseEndpointContextMusicConfig': {'pageType': page},
+        },
+      },
+    },
+};
+
+Map<String, Object?> _column(List<Object> runs) => {
+  'musicResponsiveListItemFlexColumnRenderer': {
+    'text': {'runs': runs},
+  },
+};
+
+/// Spotify and YouTube, in the shapes that they really answer.
+class FakeSites {
+  /// The songs of the Spotify playlist. Null: it is private.
+  List<FakeSong>? playlist = songs;
+
+  /// The songs that YouTube Music knows.
+  List<FakeSong> music = songs;
+
+  /// The status of the next answers from YouTube's search.
+  int youtubeStatus = 200;
+  bool offline = false;
+  int searches = 0;
+
+  late final client = MockClient((request) async {
+    if (offline) throw http.ClientException('offline');
+    switch (request.url.host) {
+      case 'open.spotify.com':
+        final entity = playlist == null
+            ? <String, Object?>{}
+            : {
+                'name': 'My mix',
+                'subtitle': 'Kai',
+                'trackList': [
+                  for (final s in playlist!)
+                    {
+                      'uri': 'spotify:track:${s.id}',
+                      'title': s.title,
+                      'subtitle': s.artist,
+                      'duration': s.seconds * 1000,
+                      'entityType': 'track',
+                    },
+                ],
+              };
+        final state = {
+          'props': {
+            'pageProps': {
+              'state': {
+                'data': {'entity': entity},
+              },
+            },
+          },
+        };
+        final page = '<script id="__NEXT_DATA__" type="application/json">${jsonEncode(state)}</script>';
+        return http.Response.bytes(utf8.encode(page), 200);
+      case 'music.youtube.com':
+        searches++;
+        if (youtubeStatus != 200) return http.Response('', youtubeStatus);
+        final query = (jsonDecode(request.body)['query'] as String).toLowerCase();
+        return _json({
+          'contents': [
+            for (final s in music)
+              if (query.contains(s.title.toLowerCase()) || query.contains(s.artist.toLowerCase()))
+                {
+                  'musicResponsiveListItemRenderer': {
+                    'playlistItemData': {'videoId': s.id},
+                    'flexColumns': [
+                      _column([_run(s.title)]),
+                      _column([
+                        _run(s.artist, 'MUSIC_PAGE_TYPE_ARTIST'),
+                        _run(' • '),
+                        _run('Album', 'MUSIC_PAGE_TYPE_ALBUM'),
+                        _run(' • '),
+                        _run('${s.seconds ~/ 60}:${(s.seconds % 60).toString().padLeft(2, '0')}'),
+                      ]),
+                    ],
+                  },
+                },
+          ],
+        });
+      default:
+        // YouTube's ordinary search finds nothing; every video may be embedded.
+        return _json({'contents': <Object>[]});
+    }
+  });
+}
