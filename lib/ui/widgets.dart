@@ -167,6 +167,10 @@ class Cover extends StatelessWidget {
   /// The colour while there is no picture.
   final Color? empty;
 
+  /// The same picture in a size for the large player. Google's image server takes the size from
+  /// the end of the address; other addresses stay as they are.
+  static String? large(String? url) => url?.replaceFirst(RegExp(r'=w\d+-h\d+'), '=w720-h720');
+
   @override
   Widget build(BuildContext context) {
     final empty = ColoredBox(color: this.empty ?? context.palette.active);

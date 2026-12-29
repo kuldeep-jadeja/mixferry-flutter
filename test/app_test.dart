@@ -252,7 +252,9 @@ void main() {
     await tap(tester, find.text('Dark'));
     expect(Theme.of(tester.element(find.text('Dark'))).brightness, Brightness.dark);
     await tap(tester, find.text('Forget them'));
+    (await Prefs.open(store)).showsVideo = true;
     final saved = await Prefs.open(store);
+    expect(saved.showsVideo, isTrue);
     expect(saved.recent, isEmpty);
     expect(saved.theme, ThemeMode.dark);
     semantics.dispose();

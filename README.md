@@ -10,6 +10,7 @@ This is the Android and iOS app. The website, its worker and the database live i
 - Search for songs and save them in your own playlists. Rename, reorder and remove as you like.
 - Choose the video yourself when a song has none or the wrong one (on-phone mode only).
 - Play queue with shuffle, repeat all and repeat one. "Up next" shows what follows: tap, drag or take out songs, or add one with "Play next" and "Add to queue".
+- The small player shows the picture of the song. The large player switches between the image and the video, and remembers the choice.
 - The app opens with the same queue, song and place in the song as before, paused.
 - Drag the ferry to move through a song. A sleep timer stops the music after a while, or after the current song.
 - Sort the library, find a song inside a playlist, and repeat a recent search.
@@ -99,4 +100,4 @@ Android release builds are still signed with the debug key. Add your own signing
 - **YouTube search is unofficial.** Google blocks an address that searches too fast. The app rests about three seconds between songs, and pauses for 5 minutes to 1 hour after a refusal, so a long playlist takes a while to match.
 - **Some songs get no video.** When no result is close enough in title, artist and length, the song is marked as not found instead of playing the wrong one. You can then choose a video yourself.
 - **Sharing from Spotify works on Android only.** iOS needs a share extension, which has to be made in Xcode.
-- **Background playback may break YouTube's rules.** The app keeps the player running in the background, which YouTube's terms for embedded players do not allow. Review this before you publish to an app store.
+- **Hidden and background playback break YouTube's rules.** The small player, and the large one while it shows the image, cover YouTube's video. The app also keeps the video running in the background. YouTube's terms for embedded players allow neither. Review this before you publish to an app store.

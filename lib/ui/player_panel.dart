@@ -10,6 +10,7 @@ import '../core/queue.dart';
 import '../data/models.dart';
 import '../state/library.dart';
 import '../state/player.dart';
+import '../state/prefs.dart';
 import 'add_panel.dart';
 import 'icons.dart';
 import 'sea.dart';
@@ -22,8 +23,24 @@ enum PanelShape { side, bottom, full }
 
 enum _Tool { add, video, sleep }
 
-/// YouTube requires a visible player of at least 200 by 200 pixels with nothing on top of it,
-/// and no playback in the background.
+enum _Problem {
+  skipped('Skipped a song that YouTube could not play.', 'Skipped a song that cannot play.'),
+  refused('YouTube is not playing right now. Try again later.', 'YouTube is not playing. Try later.'),
+  offline('YouTube did not load. Check your connection.', 'YouTube did not load.'),
+  slow('The song has not started. Look at the video to see why.', 'The song has not started.');
+
+  const _Problem(this.text, this.short);
+  final String text;
+
+  /// For the small player, which has two short lines.
+  final String short;
+}
+
+/// The video plays in every shape, but only the large player shows it, and only when the user wants
+/// to see it. Otherwise the picture of the song lies over it.
+///
+/// YouTube's rules ask for more: a visible player of at least 200 by 200 pixels with nothing on top
+/// of it, and no playback in the background. See "Limits to know about" in the README.
 class PlayerPanel extends StatefulWidget {
   const PlayerPanel({super.key, required this.shape});
   final PanelShape shape;
@@ -51,7 +68,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   /// The music was on when YouTube could not be reached.
   bool _wasPlaying = false;
-  String? _problem;
+  _Problem? _problem;
+
+  /// YouTube can ask something inside its player, or load for ever, without telling the app. The video
+  /// may be covered then, so the app says it.
+  static const _patience = Duration(seconds: 15);
+  Timer? _patienceEnds;
   bool _canRetry = false;
 
   /// What is open under the controls, and for which song.
@@ -76,6 +98,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   @override
   void dispose() {
+    _patienceEnds?.cancel();
     _player
       ..removeListener(_onPlayerChanged)
       ..pauseVideo = null
@@ -154,6 +177,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
     // After a restart of the app the last song is there, but it waits for the user.
     _waits = !_player.queue.playing;
     _video.load(id, at: _player.startAt, paused: _waits);
+    _patienceEnds?.cancel();
+    if (_problem == _Problem.slow) setState(() => _problem = null);
+    if (!_waits) _patienceEnds = Timer(_patience, () => setState(() => _problem = _Problem.slow));
   }
 
   void _onTime(double at, double length) {
@@ -162,6 +188,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   void _onEvent(VideoEvent event) {
     if (!mounted) return;
+    if (event != VideoEvent.ready) _patienceEnds?.cancel();
     switch (event) {
       case VideoEvent.ready:
         _ready = true;
@@ -178,16 +205,16 @@ class _PlayerPanelState extends State<PlayerPanel> {
       case VideoEvent.error:
         if (++_failures >= _maxFailures) {
           _player.setPlaying(false);
-          setState(() => _problem = 'YouTube is not playing right now. Try again later.');
+          setState(() => _problem = _Problem.refused);
         } else {
-          setState(() => _problem = 'Skipped a song that YouTube could not play.');
+          setState(() => _problem = _Problem.skipped);
           _player.skipBroken();
         }
       case VideoEvent.unavailable:
         _wasPlaying = _player.queue.playing;
         _player.setPlaying(false);
         setState(() {
-          _problem = 'YouTube did not load. Check your connection.';
+          _problem = _Problem.offline;
           _canRetry = true;
         });
     }
@@ -229,124 +256,201 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   // Shapes ---------------------------------------------------------------------
 
-  /// Under the page of a phone: the video, and next to it the song and the most used buttons.
+  /// Under the page of a phone: the picture, the song and the most used buttons. The ferry sails below.
   Widget _dock(BuildContext context, Player player, Track track, Tide tide, Widget video) {
-    final width = MediaQuery.sizeOf(context).width;
-    const height = 200.0;
+    const left = 14.0, cover = 72.0, textLeft = left + cover + 14, ferry = 26.0;
+    // Large letters get the height that they need.
+    final scale = MediaQuery.textScalerOf(context).scale;
+    final double names = scale(19) * 1.16 + scale(14) * 1.4, problem = 2 * scale(13) * 1.5;
+    final double height = max(92, 36 + max(names, problem));
+    void open() => player.setFull(true);
     return SizedBox(
       height: height,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          SizedBox(width: width >= 600 ? height * 16 / 9 : height, child: video),
-          Expanded(
-            child: ColoredBox(
-              color: tide.base,
-              child: LayoutBuilder(
-                builder: (context, box) => Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+      child: ColoredBox(
+        color: tide.base,
+        child: LayoutBuilder(
+          builder: (context, box) => Stack(
+            children: [
+              // A little smaller than the picture, so that it does not look out at the round corners.
+              Positioned(
+                left: left + 10,
+                top: 20,
+                width: cover - 20,
+                height: cover - 20,
+                child: _hidden(video),
+              ),
+              Positioned(
+                left: left,
+                top: 10,
+                child: Transform.rotate(
+                  angle: -0.05,
+                  child: Cover(track.imageUrl, size: cover, radius: 12, empty: tide.deep),
+                ),
+              ),
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Water(
+                  color: Tide.ink,
+                  swell: const Swell(height: 4, length: 170),
+                  moves: true,
+                  top: 18,
+                  // It starts next to the picture.
+                  ferry: () => ferryShare(
+                    textLeft - 12 + ferryX(_share(), box.maxWidth - textLeft + 12, ferry),
+                    box.maxWidth,
+                    ferry,
+                  ),
+                  ferryAt: player.place,
+                  ferryColor: tide.on,
+                  ferryWidth: ferry,
+                  child: const SizedBox(height: 28),
+                ),
+              ),
+              Positioned.fill(
+                child: Semantics(
+                  button: true,
+                  label: '${track.title}, ${track.artists.join(', ')}. Open the large player',
+                  excludeSemantics: true,
+                  onTap: open,
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(onTap: open),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: textLeft,
+                right: 10,
+                top: 8,
+                bottom: 26,
+                child: Row(
                   children: [
-                    if (_problem != null)
-                      // There is room for one of the two. The large player shows both.
-                      Expanded(
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Expanded(
-                              child: SingleChildScrollView(
-                                padding: const EdgeInsets.fromLTRB(16, 12, 0, 0),
-                                child: _problemLine(tide, short: true),
-                              ),
-                            ),
-                            RoundButton(
-                              Glyph.up,
-                              label: 'Open the large player',
-                              ink: tide.on,
-                              onPressed: () => player.setFull(true),
-                            ),
-                          ],
-                        ),
-                      )
-                    else
-                      Expanded(
-                        child: Semantics(
-                          button: true,
-                          label: '${track.title}, ${track.artists.join(', ')}. Open the large player',
-                          excludeSemantics: true,
-                          onTap: () => player.setFull(true),
-                          child: Material(
-                            type: MaterialType.transparency,
-                            child: InkWell(
-                              onTap: () => player.setFull(true),
-                              child: Padding(
-                                padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Expanded(child: _names(context, track, tide, 19, 1)),
-                                    Padding(
-                                      padding: const EdgeInsets.only(top: 2),
-                                      child: GlyphIcon(Glyph.up, color: tide.on, size: 20),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    Water(
-                      color: Tide.ink,
-                      swell: const Swell(height: 5, length: 130),
-                      moves: true,
-                      top: 20,
-                      ferry: _share,
-                      ferryAt: player.place,
-                      ferryColor: tide.on,
-                      ferryWidth: 26,
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(6, 40, 6, 14),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                          children: [
-                            // On a very narrow phone the large player has this button.
-                            if (box.maxWidth >= 156) _previous(player, 44, 22),
-                            _playButton(player, 56, 24),
-                            _nextButton(player, 44, 22),
-                          ],
-                        ),
+                    Expanded(
+                      // The button behind it says the same to a screen reader, except for a problem.
+                      child: IgnorePointer(
+                        child: _problem == null
+                            ? ExcludeSemantics(child: _names(context, track, tide, 19, 1))
+                            : _problemLine(tide, short: true),
                       ),
                     ),
+                    const SizedBox(width: 8),
+                    if (_canRetry)
+                      RoundButton(
+                        Glyph.repeat,
+                        label: 'Try again',
+                        size: 48,
+                        iconSize: 22,
+                        fill: tide.on,
+                        ink: tide.base,
+                        onPressed: _retry,
+                      )
+                    else ...[
+                      if (box.maxWidth >= 480) _previous(player, 44, 22, tide.on),
+                      _playButton(player, 48, 22, tide),
+                      _nextButton(player, 44, 22, tide.on),
+                    ],
                   ],
                 ),
               ),
-            ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _side(BuildContext context, Player player, Track track, Tide tide, Widget video) => ColoredBox(
-    color: tide.base,
-    child: SafeArea(
-      left: false,
-      bottom: false,
-      child: LayoutBuilder(
-        builder: (context, box) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            SizedBox(height: max(200, box.maxWidth * 9 / 16), child: video),
-            Expanded(child: _below(context, player, track, tide)),
-          ],
+  /// The video goes on, but something lies over it.
+  Widget _hidden(Widget video) => ExcludeFocus(
+    child: ExcludeSemantics(child: IgnorePointer(child: video)),
+  );
+
+  /// The top of the large player: the video, or the picture of the song over it.
+  Widget _screen(Track track, Tide tide, Widget video, {required bool showsVideo}) {
+    if (showsVideo) return video;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        // Smaller than what lies over it, so that rounding leaves no dark line at the edge.
+        Padding(padding: const EdgeInsets.all(4), child: _hidden(video)),
+        AbsorbPointer(
+          child: ColoredBox(
+            color: tide.base,
+            child: LayoutBuilder(
+              builder: (_, box) => Center(
+                child: Cover(
+                  Cover.large(track.imageUrl),
+                  size: max(0, min(box.maxWidth - 40, box.maxHeight - 12)),
+                  radius: 18,
+                  empty: tide.deep,
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
+      ],
+    );
+  }
+
+  /// Image or video, for the large player.
+  Widget _switch(BuildContext context, Tide tide, bool showsVideo) => Container(
+    decoration: ShapeDecoration(color: tide.on.withValues(alpha: 0.14), shape: const StadiumBorder()),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (label, isVideo) in const [('Image', false), ('Video', true)])
+          MergeSemantics(
+            child: Semantics(
+              selected: showsVideo == isVideo,
+              child: TextButton(
+                onPressed: () => context.read<Prefs>().showsVideo = isVideo,
+                style: TextButton.styleFrom(
+                  foregroundColor: showsVideo == isVideo ? tide.base : tide.on,
+                  backgroundColor: showsVideo == isVideo ? tide.on : Colors.transparent,
+                  minimumSize: const Size(0, 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  shape: const StadiumBorder(),
+                  textStyle: Theme.of(context).textTheme.labelLarge,
+                ),
+                child: Text(label, maxLines: 1),
+              ),
+            ),
+          ),
+      ],
     ),
   );
+
+  Widget _side(BuildContext context, Player player, Track track, Tide tide, Widget video) {
+    final showsVideo = context.select<Prefs, bool>((prefs) => prefs.showsVideo);
+    return ColoredBox(
+      color: tide.base,
+      child: SafeArea(
+        left: false,
+        bottom: false,
+        child: LayoutBuilder(
+          builder: (context, box) => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                height: showsVideo
+                    ? max(200, box.maxWidth * 9 / 16)
+                    : min(box.maxWidth, max(150, box.maxHeight * 0.4)),
+                child: _screen(track, tide, video, showsVideo: showsVideo),
+              ),
+              Expanded(child: _below(context, player, track, tide)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _full(BuildContext context, Player player, Track track, Tide tide, Widget video) {
     final size = MediaQuery.sizeOf(context);
     final onItsSide = size.width >= 560 && size.height <= 500;
+    final showsVideo = context.select<Prefs, bool>((prefs) => prefs.showsVideo);
+    final screen = _screen(track, tide, video, showsVideo: showsVideo);
     final from = context.select<Library, String?>((library) => library.find(player.listId ?? '')?.name);
     final bar = SizedBox(
       height: 52,
@@ -363,13 +467,18 @@ class _PlayerPanelState extends State<PlayerPanel> {
           Expanded(
             child: Text(
               from ?? '',
-              textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelLarge!.copyWith(color: tide.on),
             ),
           ),
-          const SizedBox(width: 52),
+          const SizedBox(width: 8),
+          // Very large letters get as much room as the bar has.
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: (onItsSide ? size.width / 2 : size.width) - 120),
+            child: FittedBox(fit: BoxFit.scaleDown, child: _switch(context, tide, showsVideo)),
+          ),
+          const SizedBox(width: 12),
         ],
       ),
     );
@@ -382,7 +491,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Expanded(
-                    child: SizedBox(height: max(200, size.width * 9 / 32), child: video),
+                    child: SizedBox(
+                      // The picture may use the whole height.
+                      height: showsVideo ? max(200, size.width * 9 / 32) : double.infinity,
+                      child: screen,
+                    ),
                   ),
                   Expanded(
                     child: Column(
@@ -398,7 +511,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   bar,
-                  SizedBox(height: max(200, min(size.width * 9 / 16, size.height * 0.45)), child: video),
+                  SizedBox(
+                    height: showsVideo
+                        ? max(200, min(size.width * 9 / 16, size.height * 0.45))
+                        : min(size.width, size.height * 0.4),
+                    child: screen,
+                  ),
                   Expanded(child: _below(context, player, track, tide)),
                 ],
               ),
@@ -517,12 +635,13 @@ class _PlayerPanelState extends State<PlayerPanel> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            problem,
+            short ? problem.short : problem.text,
             maxLines: short ? 2 : null,
             overflow: short ? TextOverflow.ellipsis : null,
             style: TextStyle(color: tide.on, fontWeight: FontWeight.w600, fontSize: short ? 13 : 15),
           ),
-          if (_canRetry)
+          // The small player has a button for this.
+          if (_canRetry && !short)
             LinkText(
               'Try again',
               onTap: _retry,
@@ -533,34 +652,34 @@ class _PlayerPanelState extends State<PlayerPanel> {
     );
   }
 
-  // The buttons stand in deep water in every shape, so they are white.
-  Widget _previous(Player player, double size, double icon) => RoundButton(
+  // The buttons of the large player stand in deep water, so they are white.
+  Widget _previous(Player player, double size, double icon, [Color ink = Colors.white]) => RoundButton(
     Glyph.previous,
     label: 'Previous song',
-    ink: Colors.white,
+    ink: ink,
     size: size,
     iconSize: icon,
     onPressed: player.previous,
   );
 
-  Widget _nextButton(Player player, double size, double icon) => RoundButton(
+  Widget _nextButton(Player player, double size, double icon, [Color ink = Colors.white]) => RoundButton(
     Glyph.next,
     label: 'Next song',
-    ink: Colors.white,
+    ink: ink,
     size: size,
     iconSize: icon,
     onPressed: player.next,
   );
 
-  Widget _playButton(Player player, double size, double icon) {
+  Widget _playButton(Player player, double size, double icon, [Tide? tide]) {
     final playing = player.queue.playing;
     return RoundButton(
       playing ? Glyph.pause : Glyph.play,
       label: playing ? 'Pause' : 'Play',
       size: size,
       iconSize: icon,
-      fill: Colors.white,
-      ink: Tide.ink,
+      fill: tide?.on ?? Colors.white,
+      ink: tide?.base ?? Tide.ink,
       onPressed: () {
         if (_ready) playing ? _video.pause() : _video.play();
       },
@@ -604,6 +723,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
   Widget _tools(BuildContext context, Player player, Track track) {
     final library = context.read<Library>();
     final open = _open?.$2 == track.id ? _open?.$1 : null;
+    final showsVideo = context.select<Prefs, bool>((prefs) => prefs.showsVideo);
     final sleepText = player.sleepsAfterSong
         ? 'After this song'
         : player.sleepsAt == null
@@ -633,6 +753,15 @@ class _PlayerPanelState extends State<PlayerPanel> {
                 open == _Tool.sleep || player.sleeps,
                 () => _toggle(_Tool.sleep, track),
               ),
+              // The large player of a phone has a switch for this at the top.
+              if (widget.shape == PanelShape.side)
+                _tool(
+                  context,
+                  showsVideo ? Glyph.image : Glyph.video,
+                  showsVideo ? 'Show image' : 'Show video',
+                  null,
+                  () => context.read<Prefs>().showsVideo = !showsVideo,
+                ),
             ],
           ),
           if (open != null)
@@ -656,14 +785,14 @@ class _PlayerPanelState extends State<PlayerPanel> {
     );
   }
 
-  Widget _tool(BuildContext context, Glyph glyph, String label, bool isOn, VoidCallback onTap) => Expanded(
+  Widget _tool(BuildContext context, Glyph glyph, String label, bool? isOn, VoidCallback onTap) => Expanded(
     child: MergeSemantics(
       child: Semantics(
         button: true,
         toggled: isOn,
         child: Press(
           child: Material(
-            color: isOn ? Colors.white.withValues(alpha: 0.16) : Colors.transparent,
+            color: isOn ?? false ? Colors.white.withValues(alpha: 0.16) : Colors.transparent,
             borderRadius: BorderRadius.circular(14),
             clipBehavior: Clip.antiAlias,
             child: InkWell(
@@ -676,7 +805,8 @@ class _PlayerPanelState extends State<PlayerPanel> {
                     const SizedBox(height: 6),
                     Text(
                       label,
-                      maxLines: 1,
+                      maxLines: 2,
+                      textAlign: TextAlign.center,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(
                         context,
@@ -921,8 +1051,18 @@ class _TimelineState extends State<_Timeline> {
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Text(_time(at), style: time),
-                            Text(_time(_length), style: time),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(_time(at), style: time),
+                              ),
+                            ),
+                            Flexible(
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(_time(_length), style: time),
+                              ),
+                            ),
                           ],
                         ),
                       ),
