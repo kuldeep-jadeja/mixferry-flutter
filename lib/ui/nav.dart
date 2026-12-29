@@ -3,9 +3,11 @@ import 'package:flutter/material.dart';
 import 'library_screen.dart';
 import 'playlist_screen.dart';
 import 'search_screen.dart';
+import 'settings_screen.dart';
 
 const libraryRoute = '/';
 const searchRoute = '/search';
+const settingsRoute = '/settings';
 const _playlistRoute = '/playlist/';
 
 /// The pages next to the player. The player stays where it is while they change.
@@ -25,15 +27,28 @@ class Nav extends ChangeNotifier {
 
   static String playlist(String id) => '$_playlistRoute$id';
 
+  /// Playlists belong to the library.
+  static String tabOf(String route) => route.startsWith(_playlistRoute) ? libraryRoute : route;
+
   Route<void> build(RouteSettings settings) {
     final name = settings.name!;
-    return MaterialPageRoute(
+    if (name.startsWith(_playlistRoute)) {
+      return MaterialPageRoute(
+        settings: settings,
+        builder: (_) => PlaylistScreen(name.substring(_playlistRoute.length)),
+      );
+    }
+    // The pages of the bar are next to each other, so none of them slides over another.
+    return PageRouteBuilder(
       settings: settings,
-      builder: (_) => name.startsWith(_playlistRoute)
-          ? PlaylistScreen(name.substring(_playlistRoute.length))
-          : name == searchRoute
-          ? const SearchScreen()
-          : const LibraryScreen(),
+      transitionDuration: const Duration(milliseconds: 120),
+      reverseTransitionDuration: const Duration(milliseconds: 120),
+      pageBuilder: (_, _, _) => switch (name) {
+        searchRoute => const SearchScreen(),
+        settingsRoute => const SettingsScreen(),
+        _ => const LibraryScreen(),
+      },
+      transitionsBuilder: (_, animation, _, child) => FadeTransition(opacity: animation, child: child),
     );
   }
 

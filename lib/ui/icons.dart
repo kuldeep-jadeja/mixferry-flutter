@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
-import 'theme.dart';
-
 enum Glyph {
   play('<path d="M5 3.5v9l7.500-4.500z" fill="#000" stroke="none"/>'),
   pause('<path d="M4.500 3.500h2.500v9H4.500zM9 3.500h2.500v9H9z" fill="#000" stroke="none"/>'),
@@ -13,8 +11,19 @@ enum Glyph {
   down('<path d="M3.500 6 8 10.500 12.500 6"/>'),
   queue('<path d="M2.500 4h11M2.500 8h11M2.500 12h6.500"/>'),
   grip('<path d="M6 4h.01M10 4h.01M6 8h.01M10 8h.01M6 12h.01M10 12h.01" stroke-width="2"/>'),
-  previous('<path d="M4 3.500v9M12 3.500 6 8l6 4.500z"/>'),
-  next('<path d="M12 3.500v9M4 3.500 10 8l-6 4.500z"/>'),
+  previous('<path d="M4 3.500v9M12 3.500 6 8l6 4.500z" fill="#000"/>'),
+  next('<path d="M12 3.500v9M4 3.500 10 8l-6 4.500z" fill="#000"/>'),
+  back('<path d="M10 3.500 5.500 8l4.500 4.500"/>'),
+  more('<path d="M3.500 8h.01M8 8h.01M12.500 8h.01" stroke-width="2.200"/>'),
+  sort('<path d="M3 4.500h10M3 8h7M3 11.500h4"/>'),
+  library('<path d="M3 3v10M6.500 3v10M9.800 3.300l3.200 9.500"/>'),
+  settings(
+    '<path d="M2.500 5h6M11.500 5h2M2.500 11h2M7.500 11h6"/><circle cx="10" cy="5" r="1.500"/>'
+    '<circle cx="6" cy="11" r="1.500"/>',
+  ),
+  moon('<path d="M13 9.500A5.500 5.500 0 0 1 6.500 3a5.500 5.500 0 1 0 6.500 6.500z"/>'),
+  swap('<path d="M2.500 5.500h9M9 3l2.500 2.500L9 8M13.500 10.500h-9M7 8l-2.500 2.500L7 13"/>'),
+  playNext('<path d="M2.500 4h11M2.500 8h5M2.500 12h5M10 8.500v5l3.500-2.500z"/>'),
   shuffle(
     '<path d="M2 4.500h2.500l6 7H14M2 11.500h2.500l1.600-1.900M8.900 6.400l1.600-1.900H14M12 2.500l2 2-2 2M12 9.500l2 2-2 2"/>',
   ),
@@ -47,21 +56,9 @@ class GlyphIcon extends StatelessWidget {
 
 /// The ferry with a play sign as its sail.
 class Mark extends StatelessWidget {
-  const Mark({super.key});
+  const Mark({super.key, this.size = 28});
+  final double size;
 
   @override
-  Widget build(BuildContext context) => SvgPicture.asset('assets/mark.svg', width: 28, height: 28);
-}
-
-class Ferry extends StatelessWidget {
-  const Ferry({super.key});
-
-  @override
-  Widget build(BuildContext context) => SvgPicture.string(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 28 20">'
-    '<path d="M9 1v8l7-4zM1 11h26l-4 8H5z"/></svg>',
-    width: 28,
-    height: 20,
-    colorFilter: ColorFilter.mode(context.palette.accent, BlendMode.srcIn),
-  );
+  Widget build(BuildContext context) => SvgPicture.asset('assets/mark.svg', width: size, height: size);
 }

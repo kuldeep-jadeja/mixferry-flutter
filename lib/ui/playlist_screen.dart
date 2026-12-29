@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart' hide Page;
 import 'package:provider/provider.dart';
 
+import '../core/text.dart';
 import '../data/backend.dart';
 import '../data/edits.dart';
 import '../data/models.dart';
@@ -11,6 +12,7 @@ import '../state/player.dart';
 import 'crossing.dart';
 import 'icons.dart';
 import 'nav.dart';
+import 'sea.dart';
 import 'theme.dart';
 import 'track_list.dart';
 import 'widgets.dart';
@@ -38,6 +40,10 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   String? _loadError;
   bool _removing = false;
   bool _renaming = false;
+  bool _showsMore = false;
+
+  /// Words to look for in this playlist. Null while the field is closed.
+  String? _filter;
 
   /// What the songs were loaded for. They are loaded again each time the counts change.
   String? _version;
@@ -126,14 +132,6 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     _change(others..insert(to, track), Edit.move(track.id, before));
   }
 
-  /// The song is the same everywhere, so every playlist and the player get the new video.
-  Future<void> _choose(Track track, String searchId, String youtubeId) async {
-    _player.replaceVideo(await _library.backend.chooseVideo(track.id, searchId, youtubeId));
-    // This screen may be gone and the same playlist open again, so tell every screen.
-    _library.songsChanged();
-    await _library.refresh();
-  }
-
   void _rename() {
     final name = _name.text.trim();
     if (name.isEmpty) return;
@@ -144,32 +142,77 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     });
   }
 
+  void _toggleFilter() => setState(() => _filter = _filter == null ? '' : null);
+
+  List<Track> _found(List<Track> tracks) {
+    final words = normalize(_filter ?? '');
+    if (words.isEmpty) return tracks;
+    return [
+      for (final t in tracks)
+        if (normalize('${t.title} ${t.artists.join(' ')}').contains(words)) t,
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     final library = context.watch<Library>();
-    if (library.playlists == null) return const Page(slivers: [Block(child: Heading('Loading'))]);
-    final playlist = library.find(widget.id);
-    if (playlist == null) {
+    final sky = context.palette.sky;
+    if (library.playlists == null) {
       return Page(
+        top: sky,
         slivers: [
-          const Block(child: Heading('Playlist not found')),
-          const Block(top: 8, child: Lead('It may have been removed, or it belongs to another account.')),
-          Block(
-            child: LinkText('Go to your library', onTap: () => context.read<Nav>().go(libraryRoute)),
+          SliverToBoxAdapter(
+            child: PageHead(color: sky, child: const Heading('Loading')),
           ),
         ],
       );
     }
+    final playlist = library.find(widget.id);
+    if (playlist == null) {
+      return Page(
+        top: sky,
+        slivers: [
+          SliverToBoxAdapter(
+            child: PageHead(color: sky, child: const Heading('Playlist not found')),
+          ),
+          const Block(top: 8, child: Lead('It may have been removed, or it belongs to another account.')),
+          Block(child: LinkText('Go to your library', onTap: () => context.read<Nav>().go(libraryRoute))),
+        ],
+      );
+    }
 
+    final tide = Tide.of(library.colourOf(playlist.id));
     final tracks = _tracks;
+    final shown = tracks == null ? null : _found(tracks);
+    final isFiltered = shown?.length != tracks?.length;
     final own = playlist.isOwn;
     final unread = (playlist.sourceTotal ?? 0) - playlist.tracks;
     final imported = playlist.status == ImportStatus.imported;
     final error = _error ?? _loadError;
     return Page(
+      top: tide.base,
+      isDark: tide.isDark,
       slivers: [
-        Block(child: _head(context, playlist)),
-        if (playlist.isMoving) Block(top: 28, child: Crossing(playlist)),
+        SliverToBoxAdapter(child: _head(context, playlist, tide)),
+        Block(top: 4, child: _actions(playlist)),
+        if (_filter != null)
+          Block(
+            top: 14,
+            child: Semantics(
+              label: 'Find in this playlist',
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: TextField(
+                  autofocus: true,
+                  textInputAction: TextInputAction.search,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                  decoration: const InputDecoration(hintText: 'Song or artist'),
+                  onChanged: (words) => setState(() => _filter = words),
+                ),
+              ),
+            ),
+          ),
+        if (playlist.isMoving) Block(top: 20, child: Crossing(playlist, tide: tide)),
         if (playlist.status == ImportStatus.failed)
           Block(top: 16, child: Problem(playlist.error ?? 'The import failed')),
         if (error != null) Block(top: 16, child: Problem(error)),
@@ -189,45 +232,51 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
               'local files, podcasts, or beyond the 2000 song limit.',
             ),
           ),
-        if (tracks != null && tracks.isNotEmpty) ...[
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        if (shown != null && shown.isNotEmpty) ...[
+          const SliverToBoxAdapter(child: SizedBox(height: 14)),
           TrackList(
-            tracks: tracks,
-            onPlay: (index) => _player.start(widget.id, tracks, index),
-            onAdd: own ? null : (track, id) => library.backend.addTrack(id, track.id),
-            onRemove: own
-                ? (track) => _change([...tracks]..remove(track), Edit.remove(track.id))
-                : null,
-            onMove: own ? _move : null,
-            canChoose: library.backend.canChooseVideo,
-            onChoose: _choose,
+            tracks: shown,
+            tide: tide,
+            // The whole playlist goes on after this song, also when only a part of it is shown.
+            onPlay: (index) =>
+                _player.start(widget.id, tracks!, isFiltered ? tracks.indexOf(shown[index]) : index),
+            onRemove: own ? (track) => _change([...tracks!]..remove(track), Edit.remove(track.id)) : null,
+            onMove: own && !isFiltered ? _move : null,
             onChooseFailed: (e) {
               if (mounted) setState(() => _error = errorText(e));
             },
           ),
-        ],
+        ] else if (tracks != null && tracks.isNotEmpty)
+          Block(top: 20, child: Lead('No song here matches “$_filter”.')),
         if (own && tracks != null && tracks.isEmpty) ...[
           const Block(
-            top: 16,
-            child: Lead('No songs here yet. Search for a song, then use the plus button next to it.'),
+            top: 20,
+            child: Lead('No songs here yet. Search for one, then choose Add to a playlist.'),
           ),
           Block(
-            child: LinkText('Search for a song', onTap: () => context.read<Nav>().open(searchRoute)),
+            top: 14,
+            child: Pill(
+              'Search for a song',
+              glyph: Glyph.search,
+              look: Look.primary,
+              onPressed: () => context.read<Nav>().open(searchRoute),
+            ),
           ),
         ],
       ],
     );
   }
 
-  Widget _head(BuildContext context, Playlist playlist) {
+  Widget _head(BuildContext context, Playlist playlist, Tide tide) {
     final tracks = _tracks;
-    final canPlay = tracks?.any((t) => t.canPlay) ?? false;
     final about = [
-      if (playlist.madeBy != null) 'By ${playlist.madeBy}.',
       if (tracks != null && tracks.isNotEmpty)
         '${songCount(tracks.length)}, ${longTime(tracks.fold(0, (sum, t) => sum + t.durationMs))}',
-    ].join(' ');
-    final narrow = MediaQuery.sizeOf(context).width <= 640;
+      if (playlist.madeBy != null) 'By ${playlist.madeBy}',
+    ];
+    final side = gutter(context);
+    final wide = MediaQuery.sizeOf(context).width > 640;
+    final cover = wide ? 176.0 : 116.0;
 
     final title = _renaming
         ? Row(
@@ -246,103 +295,156 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
               ),
               const SizedBox(width: 8),
               Pill('Save', look: Look.primary, onPressed: _rename),
-              Pill('Cancel', look: Look.quiet, onPressed: () => setState(() => _renaming = false)),
             ],
           )
-        : Heading(playlist.name);
-    final line = Text(about, style: TextStyle(color: context.palette.muted));
-    final actions = Wrap(
-      spacing: 8,
-      runSpacing: 8,
-      children: [
-        Pill(
-          'Play',
-          look: Look.primary,
-          glyph: Glyph.play,
-          onPressed: canPlay ? () => _player.start(widget.id, tracks!, null, shuffled: false) : null,
-        ),
-        Pill(
-          'Shuffle',
-          glyph: Glyph.shuffle,
-          onPressed: canPlay ? () => _player.start(widget.id, tracks!, null, shuffled: true) : null,
-        ),
-        if (playlist.isOwn)
-          Pill(
-            'Rename',
-            look: Look.quiet,
-            onPressed: _renaming
-                ? null
-                : () => setState(() {
-                    _name.text = playlist.title ?? '';
-                    _renaming = true;
-                  }),
-          )
-        else
-          Pill(
-            playlist.status == ImportStatus.failed ? 'Try again' : 'Update from Spotify',
-            look: Look.quiet,
-            onPressed: playlist.isMoving
-                ? null
-                : () => _act(() async {
-                    await _library.backend.requestImport(playlist.spotifyId!);
-                    await _library.refresh();
-                  }),
-          ),
-        if (_removing) ...[
-          Pill(
-            'Remove it',
-            look: Look.danger,
-            onPressed: () => _act(() async {
-              final nav = context.read<Nav>();
-              await _library.backend.removePlaylist(widget.id);
-              nav.go(libraryRoute);
-              await _library.refresh();
-            }),
-          ),
-          Pill('Keep it', look: Look.quiet, onPressed: () => setState(() => _removing = false)),
-        ] else
-          Pill('Remove', look: Look.quiet, onPressed: () => setState(() => _removing = true)),
-      ],
-    );
+        : Heading(playlist.name, color: tide.on, size: wide ? 46 : 32, maxLines: 3);
+    final button = _headButton(tide);
 
-    final cover = Cover(playlist.imageUrl, size: narrow ? 88 : 168, radius: 8);
-    if (narrow) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    return ColoredBox(
+      color: tide.base,
+      child: Stack(
         children: [
-          if (_renaming)
-            title
-          else
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                cover,
-                const SizedBox(width: 16),
-                Expanded(
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(side - 12, MediaQuery.paddingOf(context).top + 8, side - 12, 0),
+                child: Row(
+                  children: [
+                    button(Glyph.back, 'Back', () => Navigator.of(context).maybePop()),
+                    const Spacer(),
+                    if (_filter != null || (tracks != null && tracks.length > 8))
+                      button(Glyph.search, 'Find in this playlist', _toggleFilter, _filter != null),
+                    button(
+                      Glyph.more,
+                      'Playlist options',
+                      () => setState(() {
+                        _showsMore = !_showsMore;
+                        _removing = _renaming = false;
+                      }),
+                      _showsMore,
+                    ),
+                  ],
+                ),
+              ),
+              ConstrainedBox(
+                constraints: BoxConstraints(minHeight: cover - 28),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(side, 6, _renaming ? side : side + cover + 18, 6),
                   child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.end,
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [title, const SizedBox(height: 4), line],
+                    children: [
+                      title,
+                      const SizedBox(height: 6),
+                      for (final line in about)
+                        Text(
+                          line,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: tide.muted, fontSize: 15, height: 21 / 15),
+                        ),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          const SizedBox(height: 16),
-          actions,
-        ],
-      );
-    }
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        cover,
-        const SizedBox(width: 24),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [title, const SizedBox(height: 4), line, const SizedBox(height: 16), actions],
+              ),
+              const SizedBox(height: 30),
+            ],
           ),
+          if (!_renaming)
+            Positioned(
+              right: side + 2,
+              bottom: 6,
+              child: Transform.rotate(
+                angle: 0.07,
+                child: Cover(playlist.imageUrl, size: cover, radius: 14, empty: tide.deep),
+              ),
+            ),
+          // The cover stands in the water where the songs begin.
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Water(
+              color: context.palette.ground,
+              swell: const Swell(length: 300, start: 2.2),
+              child: const SizedBox(height: 26),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget Function(Glyph, String, VoidCallback, [bool?]) _headButton(Tide tide) =>
+      (glyph, label, onPressed, [isOn]) =>
+          RoundButton(glyph, label: label, iconSize: 22, ink: tide.on, isOn: isOn, onPressed: onPressed);
+
+  Widget _actions(Playlist playlist) {
+    final canPlay = _tracks?.any((t) => t.canPlay) ?? false;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            Pill(
+              'Play',
+              look: Look.primary,
+              glyph: Glyph.play,
+              onPressed: canPlay ? () => _player.start(widget.id, _tracks!, null, shuffled: false) : null,
+            ),
+            Pill(
+              'Shuffle',
+              glyph: Glyph.shuffle,
+              onPressed: canPlay ? () => _player.start(widget.id, _tracks!, null, shuffled: true) : null,
+            ),
+            if (playlist.status == ImportStatus.failed) Pill('Try again', onPressed: _update),
+          ],
         ),
+        if (_showsMore) ...[const SizedBox(height: 8), _options(playlist)],
       ],
     );
   }
+
+  void _update() => _act(() async {
+    await _library.backend.requestImport(_library.find(widget.id)!.spotifyId!);
+    await _library.refresh();
+    if (mounted) setState(() => _showsMore = false);
+  });
+
+  Widget _options(Playlist playlist) => Wrap(
+    spacing: 8,
+    runSpacing: 8,
+    children: _removing
+        ? [
+            Pill(
+              'Remove it',
+              look: Look.danger,
+              onPressed: () => _act(() async {
+                final nav = context.read<Nav>();
+                await _library.backend.removePlaylist(widget.id);
+                nav.go(libraryRoute);
+                await _library.refresh();
+              }),
+            ),
+            Pill('Keep it', onPressed: () => setState(() => _removing = false)),
+          ]
+        : [
+            if (playlist.isOwn)
+              Pill(
+                'Rename',
+                onPressed: () => setState(() {
+                  _name.text = playlist.title ?? '';
+                  _renaming = true;
+                  _showsMore = false;
+                }),
+              )
+            else
+              Pill('Update from Spotify', onPressed: playlist.isMoving ? null : _update),
+            Pill('Remove', onPressed: () => setState(() => _removing = true)),
+          ],
+  );
 }

@@ -1,12 +1,11 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart' hide Page;
 import 'package:provider/provider.dart';
 
-import '../data/backend.dart';
-import '../data/models.dart';
 import '../state/library.dart';
 import '../state/player.dart';
+import '../state/prefs.dart';
+import '../state/search.dart';
+import 'icons.dart';
 import 'theme.dart';
 import 'track_list.dart';
 import 'widgets.dart';
@@ -19,100 +18,114 @@ class SearchScreen extends StatefulWidget {
 }
 
 class _SearchScreenState extends State<SearchScreen> {
-  final _text = TextEditingController();
-  Timer? _slowTimer;
-
-  /// Grows with every search, so an old answer cannot land under new words.
-  int _turn = 0;
-  String? _query;
-  SearchAnswer? _answer;
-  String? _error;
-  bool _slow = false;
+  late final _text = TextEditingController(text: context.read<Search>().query);
 
   @override
   void dispose() {
-    _turn = -1;
-    _slowTimer?.cancel();
     _text.dispose();
     super.dispose();
   }
 
-  Future<void> _search(String query) async {
-    final backend = context.read<Library>().backend;
-    final turn = ++_turn;
-    _slowTimer?.cancel();
-    _slowTimer = Timer(const Duration(seconds: 15), () => setState(() => _slow = true));
-    setState(() {
-      _query = query;
-      _answer = null;
-      _error = null;
-      _slow = false;
-    });
-    try {
-      final answer = await backend.search(query, cancelled: () => turn != _turn);
-      if (turn == _turn) setState(() => _answer = answer);
-    } catch (e) {
-      if (turn == _turn) setState(() => _error = errorText(e));
-    }
-    if (turn == _turn) _slowTimer?.cancel();
+  void _start(String words) {
+    _text.text = words;
+    context.read<Search>().start(words);
   }
 
   @override
   Widget build(BuildContext context) {
-    final backend = context.read<Library>().backend;
-    final muted = TextStyle(color: context.palette.muted);
-    final query = _query;
-    final answer = _answer;
-    final wait = backend.onDevice
+    final search = context.watch<Search>();
+    final recent = context.watch<Prefs>().recent;
+    final onDevice = context.read<Library>().backend.onDevice;
+    final p = context.palette;
+    final muted = Theme.of(context).textTheme.bodyLarge!.copyWith(color: p.muted);
+    final query = search.query;
+    final answer = search.answer;
+    final wait = onDevice
         ? 'Still waiting. YouTube sometimes asks us to pause. The results will appear here.'
         : 'Still waiting. Songs are found only while the worker is running, and YouTube sometimes makes it '
               'pause. The results will appear here.';
-    return Page(
-      slivers: [
-        const Block(child: Heading('Search')),
-        Block(
-          top: 24,
-          child: EntryForm(
-            label: 'Song or artist',
-            button: 'Search',
-            controller: _text,
-            maxLength: 100,
-            action: TextInputAction.search,
-            onSubmit: () => _search(_text.text.trim()),
-          ),
+    final form = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Heading('Search'),
+        const SizedBox(height: 14),
+        EntryForm(
+          label: 'Song or artist',
+          button: 'Search',
+          glyph: Glyph.search,
+          controller: _text,
+          maxLength: 100,
+          action: TextInputAction.search,
+          isCard: false,
+          onSubmit: () => search.start(_text.text.trim()),
         ),
-        if (query != null && _error != null)
+      ],
+    );
+    if (query == null) {
+      return Page(
+        top: p.sky,
+        topFills: true,
+        bottom: 0,
+        slivers: [
+          Block(top: MediaQuery.paddingOf(context).top + 20, child: form),
+          if (recent.isNotEmpty)
+            Block(
+              top: 20,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [for (final words in recent) Pill(words, onPressed: () => _start(words))],
+              ),
+            )
+          else
+            const Block(top: 16, child: Lead('Find a song on YouTube, play it, or keep it in a playlist.')),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+          const SliverFillRemaining(hasScrollBody: false, child: OpenSea([5, 3, 7])),
+        ],
+      );
+    }
+    return Page(
+      top: p.sky,
+      slivers: [
+        SliverToBoxAdapter(
+          child: PageHead(color: p.sky, child: form),
+        ),
+        if (search.error != null)
           Block(
-            top: 24,
-            child: Problem(_error!, action: 'Try again', onAction: () => _search(query)),
+            top: 12,
+            child: Problem(search.error!, action: 'Try again', onAction: () => search.start(query)),
           )
-        else if (query != null && answer == null)
+        else if (answer == null)
           Block(
-            top: 24,
+            top: 12,
             child: Semantics(
               liveRegion: true,
-              child: Text(_slow ? wait : 'Searching YouTube', style: muted),
+              child: Text(search.isSlow ? wait : 'Searching YouTube', style: muted),
             ),
           )
-        else if (answer != null && answer.results.isEmpty)
+        else if (answer.results.isEmpty)
           Block(
-            top: 24,
-            child: Text(
-              'No songs found for “$query”. Check the spelling, or add the artist.',
-              style: muted,
-            ),
+            top: 12,
+            child: Text('No songs found for “$query”. Check the spelling, or add the artist.', style: muted),
           )
-        else if (answer != null) ...[
-          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        else
           TrackList(
             key: ValueKey(answer.id),
             tracks: answer.results,
-            onAdd: (track, playlistId) =>
-                backend.addSearchResult(playlistId, answer.id, track.youtubeId!),
             // One song, not the whole list: the next results are often other versions of the same song.
             onPlay: (index) => context.read<Player>().start('search', [answer.results[index]], 0),
           ),
-        ],
+        if (answer != null || search.error != null)
+          Block(
+            top: 12,
+            child: Pill(
+              'Clear results',
+              onPressed: () {
+                _text.clear();
+                search.clear();
+              },
+            ),
+          ),
       ],
     );
   }

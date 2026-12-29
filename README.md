@@ -6,12 +6,25 @@ This is the Android and iOS app. The website, its worker and the database live i
 
 ## Features
 
-- Bring over a public Spotify playlist from its link, and update it later.
+- Bring over a public Spotify playlist from its link, and update it later. On Android you can also share the playlist from Spotify to Mixferry.
 - Search for songs and save them in your own playlists. Rename, reorder and remove as you like.
 - Choose the video yourself when a song has none or the wrong one (on-phone mode only).
-- Play queue with shuffle, repeat all and repeat one.
+- Play queue with shuffle, repeat all and repeat one. "Up next" shows what follows: tap, drag or take out songs, or add one with "Play next" and "Add to queue".
+- The app opens with the same queue, song and place in the song as before, paused.
+- Drag the ferry to move through a song. A sleep timer stops the music after a while, or after the current song.
+- Sort the library, find a song inside a playlist, and repeat a recent search.
+- Save a copy of the library to a file and bring it back, for example on a new phone (on-phone mode only).
+- Light and dark, or the same as the phone.
 - Media controls outside the app: a notification on Android, Now Playing on iOS.
-- Layouts for phones and tablets.
+- Layouts for phones, phones on their side, and tablets.
+
+## Design
+
+The library is a sea and every playlist is a wave with a colour of its own. That colour follows the playlist onto its page and into the player. A small ferry shows how far a song, or an import, has come. The water moves only while music plays, and never when the phone asks for less motion.
+
+- Colours: `Palette` (light and dark) and `Tide` (the playlists) in `lib/ui/theme.dart`. A test checks that text is readable on all of them.
+- Waves and ferry: `lib/ui/sea.dart`.
+- Typefaces: Shrikhand for titles, Instrument Sans for the rest. Both are part of the app, under the SIL Open Font License.
 
 ## Two ways to run
 
@@ -53,7 +66,7 @@ Imports and searches are answered only while the website's worker is running.
 lib/
   core/    Matching rules, song keys, Spotify links and the play queue. No network.
   data/    The two backends, the Spotify reader and the YouTube search.
-  state/   Library and player state (provider).
+  state/   Library, player, search and settings (provider).
   ui/      Screens, player, theme and widgets.
 android/   Background web view and the media playback service.
 ios/       Audio session, Now Playing and remote commands.
@@ -85,4 +98,5 @@ Android release builds are still signed with the debug key. Add your own signing
 - **Spotify reading is unofficial.** The first 100 songs come from the public embed page. Longer playlists need an API that often refuses; then only the first 100 are imported. The app stops at about 2,000 songs.
 - **YouTube search is unofficial.** Google blocks an address that searches too fast. The app rests about three seconds between songs, and pauses for 5 minutes to 1 hour after a refusal, so a long playlist takes a while to match.
 - **Some songs get no video.** When no result is close enough in title, artist and length, the song is marked as not found instead of playing the wrong one. You can then choose a video yourself.
+- **Sharing from Spotify works on Android only.** iOS needs a share extension, which has to be made in Xcode.
 - **Background playback may break YouTube's rules.** The app keeps the player running in the background, which YouTube's terms for embedded players do not allow. Review this before you publish to an app store.

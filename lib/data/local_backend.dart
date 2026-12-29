@@ -35,7 +35,7 @@ class _List {
     status: ImportStatus.values.byName(j['status'] as String),
     error: j['error'] as String?,
     sourceTotal: j['source_total'] as int?,
-    trackIds: (j['tracks'] as List).cast<String>(),
+    trackIds: List<String>.from(j['tracks'] as List),
   );
 
   Map<String, dynamic> toJson() => {
@@ -148,20 +148,21 @@ class LocalBackend implements Backend {
     _saveTimer?.cancel();
     _saveTimer = null;
     return _writing = _writing.then((_) async {
-      final text = jsonEncode({
-        'playlists': _lists,
-        'tracks': _tracks.values.toList(),
-        'searches': {
-          for (final MapEntry(:key, :value) in _searches.entries)
-            key: {'at': value.at.toIso8601String(), 'results': value.results},
-        },
-      });
+      // Whatever goes wrong stays in here: a failed write must not stop the ones after it.
       try {
+        final text = jsonEncode({
+          'playlists': _lists,
+          'tracks': _tracks.values.toList(),
+          'searches': {
+            for (final MapEntry(:key, :value) in _searches.entries)
+              key: {'at': value.at.toIso8601String(), 'results': value.results},
+          },
+        });
         // A full copy first, so that a crash cannot leave half a library.
         final copy = File('${_file.path}.new');
         await copy.writeAsString(text, flush: true);
         await copy.rename(_file.path);
-      } on FileSystemException catch (e) {
+      } catch (e) {
         debugPrint('The library could not be saved: $e');
       }
     });
@@ -201,7 +202,7 @@ class LocalBackend implements Backend {
 
   static final _random = Random.secure();
   static String _newId() =>
-      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_random.nextInt(1 << 32).toRadixString(36)}';
+      '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_random.nextInt(0x7fffffff).toRadixString(36)}';
 
   _List _own(String id) => _lists.firstWhere(
     (l) => l.id == id && l.spotifyId == null,
@@ -244,8 +245,10 @@ class LocalBackend implements Backend {
   @override
   Future<bool> addTrack(String playlistId, String trackId) async {
     final list = _own(playlistId);
-    final track = _tracks[trackId];
-    if (track == null) throw const UserError('Song not found');
+    // The current song can come from a search and be in no playlist yet.
+    final track = _tracks[trackId] ??=
+        _searches.values.expand((s) => s.results).where((t) => t.id == trackId).firstOrNull ??
+        (throw const UserError('Song not found. Search for it again, then add it.'));
     // The same video can be two tracks: one from Spotify and one from a search.
     final isThere = list.trackIds.any(
       (id) => id == trackId || (track.canPlay && _tracks[id]!.youtubeId == track.youtubeId),
@@ -286,6 +289,72 @@ class LocalBackend implements Backend {
     ids.insert(beforeId == null ? ids.length : ids.indexOf(beforeId), trackId);
     _changed();
   }
+
+  // Backup ---------------------------------------------------------------------
+
+  /// Tells a backup from any other file.
+  static const _backupKind = 'mixferry-library';
+  static final _spotifyId = RegExp(r'^[A-Za-z0-9]{22}$');
+
+  @override
+  Future<String> Function()? get backUp => () async {
+    final used = {for (final l in _lists) ...l.trackIds};
+    return jsonEncode({
+      'kind': _backupKind,
+      'version': 1,
+      'playlists': _lists,
+      'tracks': [for (final id in used) _tracks[id]!],
+    });
+  };
+
+  @override
+  Future<int> Function(String text)? get restore => (text) async {
+    final List<_List> lists;
+    final Map<String, Track> tracks;
+    try {
+      final data = jsonDecode(text) as Map<String, dynamic>;
+      if (data['kind'] != _backupKind) throw const FormatException('Another kind of file');
+      lists = [for (final l in data['playlists'] as List) _List.fromJson(l)];
+      if (lists.any((l) => l.spotifyId != null && !_spotifyId.hasMatch(l.spotifyId!))) {
+        throw const FormatException('Not the id of a playlist');
+      }
+      tracks = {for (final t in (data['tracks'] as List).map((t) => Track.fromJson(t))) t.id: t};
+    } catch (e) {
+      debugPrint('The backup cannot be read: $e');
+      throw const UserError('This file is not a Mixferry backup.');
+    }
+    // Everything is read before anything changes, so a damaged file changes nothing.
+    bool isSame(_List a, _List b) => a.id == b.id || (a.spotifyId != null && a.spotifyId == b.spotifyId);
+    // An import that failed has nothing to lose, so the copy takes its place.
+    bool isEmpty(_List l) => l.status == ImportStatus.failed && l.trackIds.isEmpty;
+    final missing = <_List>[];
+    for (final l in lists) {
+      if (missing.any((m) => isSame(m, l)) || _lists.any((m) => isSame(m, l) && !isEmpty(m))) continue;
+      missing.add(l);
+    }
+    _lists.removeWhere((m) => missing.any((l) => isSame(m, l)));
+    for (final list in missing) {
+      if (list.spotifyId == null) {
+        // Made here: there is nothing to import, and every song is in it once.
+        list.status = ImportStatus.imported;
+        final once = list.trackIds.toSet().toList();
+        list.trackIds
+          ..clear()
+          ..addAll(once);
+      }
+      list.trackIds.removeWhere((id) => !tracks.containsKey(id) && !_tracks.containsKey(id));
+      for (final id in list.trackIds) {
+        if (tracks[id] case final track? when !(_tracks[id]?.canPlay ?? false)) _tracks[id] = track;
+      }
+    }
+    _lists.addAll(missing);
+    _changed();
+    for (final list in missing.where((l) => l.status == ImportStatus.queued)) {
+      unawaited(_import(list));
+    }
+    _wake();
+    return missing.length;
+  };
 
   // Import ---------------------------------------------------------------------
 
@@ -382,11 +451,7 @@ class LocalBackend implements Backend {
   static const _withVideos = 'videos\n';
 
   @override
-  Future<SearchAnswer> search(
-    String query, {
-    bool videos = false,
-    required bool Function() cancelled,
-  }) async {
+  Future<SearchAnswer> search(String query, {bool videos = false, required bool Function() cancelled}) async {
     final words = query.trim().replaceAll(_spaces, ' ').toLowerCase();
     if (words.isEmpty || words.length > 100) throw const UserError('Type 1 to 100 characters');
     final key = videos ? '$_withVideos$words' : words;

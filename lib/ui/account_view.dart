@@ -10,10 +10,7 @@ import 'widgets.dart';
 
 /// Only with a server: a library on the phone has nothing to sign in to.
 class AccountView extends StatefulWidget {
-  const AccountView({super.key, required this.compact});
-
-  /// Without the explaining lines, for the bar of a phone.
-  final bool compact;
+  const AccountView({super.key});
 
   @override
   State<AccountView> createState() => _AccountViewState();
@@ -61,14 +58,13 @@ class _AccountViewState extends State<AccountView> {
     final accounts = library.backend.accounts;
     if (accounts == null) return const SizedBox.shrink();
     final account = library.account;
-    final compact = widget.compact;
     return Column(
       mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: compact ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         if (account != null && !account.isGuest) ...[
-          if (!compact) Text(account.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
-          Pill('Sign out', look: Look.quiet, onPressed: accounts.signOut),
+          Text(account.email ?? '', maxLines: 1, overflow: TextOverflow.ellipsis),
+          Pill('Sign out', onPressed: accounts.signOut),
         ] else if (account != null && _isTaken) ...[
           Text(
             'That Google account already has a library. If you open it, you lose the playlists you have here.',
@@ -76,16 +72,14 @@ class _AccountViewState extends State<AccountView> {
           ),
           Wrap(
             children: [
-              Pill('Open that library', look: Look.quiet, onPressed: () => _google(accounts, false)),
-              Pill('Stay here', look: Look.quiet, onPressed: () => setState(() => _isTaken = false)),
+              Pill('Open that library', onPressed: () => _google(accounts, false)),
+              Pill('Stay here', onPressed: () => setState(() => _isTaken = false)),
             ],
           ),
         ] else ...[
-          if (!compact)
-            Text(account != null ? 'This library is only on this device.' : 'Already have a library?'),
+          Text(account != null ? 'This library is only on this device.' : 'Already have a library?'),
           Pill(
             account != null ? 'Keep it with Google' : 'Sign in with Google',
-            look: Look.quiet,
             onPressed: () => _google(accounts, account != null),
           ),
         ],

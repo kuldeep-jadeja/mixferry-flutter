@@ -28,11 +28,7 @@ void main() {
   });
 
   Future<LocalBackend> open() async {
-    final b = await LocalBackend.open(
-      file,
-      client: sites.client,
-      rest: const Duration(milliseconds: 1),
-    );
+    final b = await LocalBackend.open(file, client: sites.client, rest: const Duration(milliseconds: 1));
     opened.add(b);
     return b;
   }
@@ -190,6 +186,78 @@ void main() {
 
     await b.removePlaylist(id);
     expect((await b.fetchLibrary()).map((p) => p.id), [imported]);
+  });
+
+  test('a backup brings back what is missing, and changes nothing else', () async {
+    final b = await open();
+    final id = await b.requestImport(playlistId);
+    await settled(b, id);
+    final mine = await b.createPlaylist('Mine');
+    await b.addTrack(mine, (await b.fetchTracks(id)).first.id);
+    final text = await b.backUp!();
+    expect(await b.restore!(text), 0);
+
+    await b.removePlaylist(mine);
+    await b.renamePlaylist(await b.createPlaylist('Other'), 'Other');
+    expect(await b.restore!(text), 1);
+    expect([for (final p in await b.fetchLibrary()) p.name], ['Other', 'My mix', 'Mine']);
+    expect((await b.fetchTracks(mine)).single.title, 'Yellow');
+
+    // On a new phone.
+    await b.flush();
+    await file.delete();
+    final other = await open();
+    expect(await other.restore!(text), 2);
+    expect((await other.fetchTracks(id)).map((t) => t.youtubeId), songs.map((s) => s.id));
+    for (final bad in ['', 'hello', '[]', '{}', '{"kind":"mixferry-library"}', text.substring(0, 200)]) {
+      await expectLater(other.restore!(bad), says('not a Mixferry backup'));
+    }
+    expect((await other.fetchLibrary()).length, 2);
+  });
+
+  test('a damaged backup changes nothing, and saving goes on', () async {
+    final b = await open();
+    String backup(String playlist, [String artists = '"Someone"']) =>
+        '{"kind":"mixferry-library","version":1,"playlists":[$playlist],"tracks":[{"id":"t","title":"T",'
+        '"artists":[$artists],"duration_ms":1000,"status":"matched","youtube_id":"v"}]}';
+    const mine = '{"id":"m","title":"Mine","status":"imported","tracks":["t"]}';
+    await expectLater(b.restore!(backup(mine, '1')), says('not a Mixferry backup'));
+    await expectLater(
+      b.restore!(backup('{"id":"m","spotify_id":"../x","status":"queued","tracks":[]}')),
+      says('not a Mixferry backup'),
+    );
+    expect(await b.fetchLibrary(), isEmpty);
+
+    // Twice the same playlist and the same song, and a wrong status.
+    const twice = '{"id":"m","title":"Mine","status":"queued","tracks":["t","t","gone"]}';
+    expect(await b.restore!(backup('$twice,$twice')), 1);
+    await b.flush();
+    final again = await open();
+    expect((await again.fetchLibrary()).single.status, ImportStatus.imported);
+    expect((await again.fetchTracks('m')).single.title, 'T');
+  });
+
+  test('a backup takes the place of an import that failed', () async {
+    var b = await open();
+    final id = await b.requestImport(playlistId);
+    await settled(b, id);
+    final text = await b.backUp!();
+    await b.flush();
+    await file.delete();
+    sites.playlist = null;
+    b = await open();
+    expect((await settled(b, await b.requestImport(playlistId))).status, ImportStatus.failed);
+    expect(await b.restore!(text), 1);
+    expect((await b.fetchLibrary()).single.tracks, 3);
+  });
+
+  test('a song from a search can go into a playlist although it is in none yet', () async {
+    final b = await open();
+    final answer = await search(b, 'halo');
+    final mine = await b.createPlaylist('Mine');
+    expect(await b.addTrack(mine, answer.results.first.id), isTrue);
+    await expectLater(b.addTrack(mine, 'youtube:unknown'), says('Song not found'));
+    expect((await b.fetchTracks(mine)).single.title, 'Halo');
   });
 
   test('sets a damaged file aside', () async {

@@ -130,9 +130,12 @@ void main() {
       final reordered = empty.start(['a', 'b', 'c'], 0).replaceItems(['b', 'a', 'c'], id);
       expect([reordered.current, reordered.next().current, reordered.previous().current], ['a', 'c', 'b']);
 
-      var shuffled = empty
-          .start(['a', 'b', 'c', 'b'], 2, shuffled: true)
-          .replaceItems(['b', 'c', 'b', 'd'], id);
+      var shuffled = empty.start(['a', 'b', 'c', 'b'], 2, shuffled: true).replaceItems([
+        'b',
+        'c',
+        'b',
+        'd',
+      ], id);
       final heard = [shuffled.current!];
       while ((shuffled = shuffled.next(ended: true)).playing) {
         heard.add(shuffled.current!);
@@ -190,6 +193,8 @@ void main() {
       'https://open.spotify.com/playlist/short',
     ]) {
       expect(parsePlaylistLink(bad), isNull, reason: bad);
+      expect(findPlaylistLink('Look: $bad'), isNull, reason: bad);
     }
+    expect(findPlaylistLink('Listen to this\nhttps://open.spotify.com/playlist/$id?si=x now'), id);
   });
 }

@@ -7,7 +7,6 @@ import '../data/backend.dart';
 import '../data/models.dart';
 import '../state/library.dart';
 import 'theme.dart';
-import 'track_list.dart';
 import 'widgets.dart';
 
 /// Lets the user pick the video of a song, when the search found none or the wrong one.
@@ -41,16 +40,6 @@ class _VideoPanelState extends State<VideoPanel> {
   void initState() {
     super.initState();
     unawaited(_search());
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      Scrollable.ensureVisible(
-        context,
-        duration: MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 200),
-        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-      );
-    });
   }
 
   @override
@@ -70,11 +59,7 @@ class _VideoPanelState extends State<VideoPanel> {
     _error = null;
     _slow = false;
     try {
-      final answer = await backend.search(
-        _text.text.trim(),
-        videos: true,
-        cancelled: () => turn != _turn,
-      );
+      final answer = await backend.search(_text.text.trim(), videos: true, cancelled: () => turn != _turn);
       if (turn == _turn) setState(() => _answer = answer);
     } catch (e) {
       if (turn == _turn) setState(() => _error = errorText(e));
@@ -104,8 +89,7 @@ class _VideoPanelState extends State<VideoPanel> {
   Widget build(BuildContext context) {
     final muted = TextStyle(color: context.palette.muted);
     final results = _answer?.results;
-    return Padding(
-      padding: const EdgeInsets.only(top: 4, bottom: 12),
+    return Reveal(
       child: EntryForm(
         label: 'Choose the right video',
         button: 'Search',
@@ -151,6 +135,11 @@ class _VideoPanelState extends State<VideoPanel> {
       ),
     );
   }
+}
+
+String clock(int ms) {
+  final seconds = (ms / 1000).round();
+  return '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}';
 }
 
 class _Video extends StatelessWidget {

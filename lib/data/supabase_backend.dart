@@ -57,11 +57,7 @@ class SupabaseBackend implements Backend {
   }
 
   @override
-  Future<SearchAnswer> search(
-    String query, {
-    bool videos = false,
-    required bool Function() cancelled,
-  }) async {
+  Future<SearchAnswer> search(String query, {bool videos = false, required bool Function() cancelled}) async {
     await _ensureUser();
     final id = await _db.rpc<String>('request_search', params: {'p_query': query});
     var lost = 0;
@@ -128,6 +124,11 @@ class SupabaseBackend implements Backend {
     'move_track',
     params: {'p_playlist': playlistId, 'p_track': trackId, 'p_before': beforeId},
   );
+
+  @override
+  Future<String> Function()? get backUp => null;
+  @override
+  Future<int> Function(String text)? get restore => null;
 }
 
 class SupabaseAccounts implements Accounts {

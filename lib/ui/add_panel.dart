@@ -9,9 +9,8 @@ import 'widgets.dart';
 
 /// Opens under a song, inside the page: YouTube allows nothing on top of its player, so no pop-up.
 class AddPanel extends StatefulWidget {
-  const AddPanel({super.key, required this.track, required this.onAdd});
+  const AddPanel({super.key, required this.track});
   final Track track;
-  final Future<bool> Function(String playlistId) onAdd;
 
   @override
   State<AddPanel> createState() => _AddPanelState();
@@ -22,19 +21,6 @@ class _AddPanelState extends State<AddPanel> {
   bool _busy = false;
   String? _message;
   String? _error;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      Scrollable.ensureVisible(
-        context,
-        duration: const Duration(milliseconds: 200),
-        alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
-      );
-    });
-  }
 
   @override
   void dispose() {
@@ -50,7 +36,7 @@ class _AddPanelState extends State<AddPanel> {
     });
     String? message, error;
     try {
-      final added = await widget.onAdd(await playlist());
+      final added = await library.addSong(await playlist(), widget.track);
       message = added ? 'Added to $name.' : 'Already in $name.';
     } catch (e) {
       error = errorText(e);
@@ -69,8 +55,7 @@ class _AddPanelState extends State<AddPanel> {
   Widget build(BuildContext context) {
     final library = context.watch<Library>();
     final own = library.playlists?.where((p) => p.isOwn).toList() ?? const [];
-    return Padding(
-      padding: const EdgeInsets.only(top: 4, bottom: 12),
+    return Reveal(
       child: EntryForm(
         label: 'New playlist',
         hint: 'Name',

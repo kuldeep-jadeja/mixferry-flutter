@@ -10,6 +10,8 @@ class UserError implements Exception {
 
 String errorText(Object error) {
   if (error is UserError) return error.message;
+  // A mistake in the app itself. Its text is for programmers.
+  if (error is Error) return 'Something went wrong';
   try {
     // Supabase's errors carry their text here.
     return (error as dynamic).message as String;
@@ -34,11 +36,7 @@ abstract class Backend {
 
   /// Ask for a search and wait for the answer. Saved searches come back at once.
   /// [videos] adds ordinary videos to the songs, for a song that YouTube Music does not have.
-  Future<SearchAnswer> search(
-    String query, {
-    bool videos = false,
-    required bool Function() cancelled,
-  });
+  Future<SearchAnswer> search(String query, {bool videos = false, required bool Function() cancelled});
 
   /// True when the user may choose which video belongs to this song.
   bool canChooseVideo(Track track);
@@ -61,6 +59,13 @@ abstract class Backend {
 
   /// Puts a song right before another one in an own playlist. Null means at the end.
   Future<void> moveTrack(String playlistId, String trackId, String? beforeId);
+
+  /// The whole library as text, to keep somewhere else. Null when a server keeps it already.
+  Future<String> Function()? get backUp;
+
+  /// Adds what is in a backup and not in the library. Nothing is removed or changed.
+  /// Returns the number of new playlists.
+  Future<int> Function(String text)? get restore;
 }
 
 class Account {

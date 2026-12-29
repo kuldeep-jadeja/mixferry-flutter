@@ -76,7 +76,7 @@ class Track {
   factory Track.fromJson(Map<String, dynamic> row) => Track(
     id: (row['id'] ?? row['youtube_id']) as String,
     title: row['title'] as String,
-    artists: (row['artists'] as List).cast<String>(),
+    artists: List<String>.from(row['artists'] as List),
     album: row['album'] as String?,
     durationMs: row['duration_ms'] as int,
     imageUrl: row['image_url'] as String?,

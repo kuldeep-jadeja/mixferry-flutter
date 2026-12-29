@@ -14,7 +14,7 @@ enum VideoEvent { ready, ended, playing, paused, error, unavailable }
 
 /// YouTube's IFrame player in a web view. There is one for the whole visit.
 class YouTubeVideo {
-  YouTubeVideo(this._onEvent) {
+  YouTubeVideo(this._onEvent, this._onTime) {
     if (_useAndroidBackgroundView) return;
     final platform = WebViewPlatform.instance is WebKitWebViewPlatform
         ? WebKitWebViewControllerCreationParams(
@@ -33,6 +33,16 @@ class YouTubeVideo {
   static const _origin = 'https://com.mixferry.mixferry';
 
   final void Function(VideoEvent event) _onEvent;
+
+  /// Where the video is and how long it is, in seconds. Comes twice a second while it plays.
+  final void Function(double at, double length) _onTime;
+
+  void _onMessage(String message) {
+    if (!message.startsWith('time ')) return _onEvent(VideoEvent.values.byName(message));
+    final [_, at, length] = message.split(' ');
+    _onTime(double.parse(at), double.parse(length));
+  }
+
   late final WebViewController controller;
   MethodChannel? _androidChannel;
 
@@ -41,7 +51,7 @@ class YouTubeVideo {
     _androidChannel = channel;
     channel.setMethodCallHandler((call) async {
       if (call.method == 'onEvent' && call.arguments is String) {
-        _onEvent(VideoEvent.values.byName(call.arguments as String));
+        _onMessage(call.arguments as String);
       }
     });
   }
@@ -54,7 +64,7 @@ class YouTubeVideo {
     }
     await controller.addJavaScriptChannel(
       'Mixferry',
-      onMessageReceived: (message) => _onEvent(VideoEvent.values.byName(message.message)),
+      onMessageReceived: (message) => _onMessage(message.message),
     );
     await controller.addJavaScriptChannel('Log', onMessageReceived: (m) => debugPrint('YT ${m.message}'));
     await controller.setNavigationDelegate(
@@ -74,7 +84,13 @@ class YouTubeVideo {
     await controller.loadHtmlString(_page, baseUrl: _origin);
   }
 
-  void load(String videoId) => _run('player.loadVideoById(${jsonEncode(videoId)})');
+  /// Starts a video. With [paused] it only gets ready, at [at] seconds.
+  void load(String videoId, {double at = 0, bool paused = false}) {
+    final video = jsonEncode({'videoId': videoId, 'startSeconds': at});
+    _run('player.${paused ? 'cueVideoById' : 'loadVideoById'}($video)');
+  }
+
+  void seek(double seconds) => _run('player.seekTo($seconds, true)');
   void play() => _run('player.playVideo()');
   void pause() => _run('player.pauseVideo()');
 
@@ -108,6 +124,11 @@ class YouTubeVideo {
   } catch (_) {}
   var player;
   function tell(event) { Mixferry.postMessage(event); }
+  function tellTime() {
+    var length = player && player.getDuration ? player.getDuration() : 0;
+    if (length > 0) tell('time ' + player.getCurrentTime().toFixed(1) + ' ' + length.toFixed(1));
+  }
+  setInterval(function () { if (player && player.getPlayerState && player.getPlayerState() === 1) tellTime(); }, 500);
   function onYouTubeIframeAPIReady() {
     player = new YT.Player('player', {
       width: '100%', height: '100%',
@@ -167,10 +188,7 @@ class _YouTubeViewState extends State<YouTubeView> {
     if (YouTubeVideo._useAndroidBackgroundView) {
       return AndroidView(
         viewType: 'com.mixferry.mixferry/youtube_webview',
-        creationParams: const {
-          'html': YouTubeVideo._page,
-          'baseUrl': YouTubeVideo._origin,
-        },
+        creationParams: const {'html': YouTubeVideo._page, 'baseUrl': YouTubeVideo._origin},
         creationParamsCodec: const StandardMessageCodec(),
         onPlatformViewCreated: widget.video._attachAndroidView,
       );

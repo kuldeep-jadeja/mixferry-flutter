@@ -74,21 +74,20 @@ class PlayQueue<T> {
 
   /// Start a list. [index] is the clicked track; null starts at the first one that can play.
   /// Tracks that cannot play yet are skipped until [replaceItems] brings them in.
-  PlayQueue<T> start(
-    List<T> items,
-    int? index, {
-    bool? shuffled,
-    CanPlay<T>? canPlay,
-    Random? random,
-  }) {
+  PlayQueue<T> start(List<T> items, int? index, {bool? shuffled, CanPlay<T>? canPlay, Random? random}) {
     final ok = canPlay ?? _always;
     final mix = shuffled ?? this.shuffled;
     final order = mix ? _shuffledOrder(items.length, index, random) : _inOrder(items.length);
     final at = mix || index == null ? order.indexWhere((i) => ok(items[i])) : index;
     if (at < 0) return this;
     return _with(
-      items: items, order: order, at: at, shuffled: mix, //
-      playing: true, play: play + 1, gone: null,
+      items: items,
+      order: order,
+      at: at,
+      shuffled: mix, //
+      playing: true,
+      play: play + 1,
+      gone: null,
     );
   }
 
@@ -181,4 +180,60 @@ class PlayQueue<T> {
       _with(repeat: Repeat.values[(repeat.index + 1) % Repeat.values.length], gone: gone);
 
   PlayQueue<T> withPlaying(bool playing) => _with(playing: playing, gone: gone);
+
+  // Changes by hand -------------------------------------------------------------
+
+  /// Without shuffle the songs themselves take the new order, so that shuffle can go on and off later.
+  PlayQueue<T> _arrange(List<T> items, List<int> order) {
+    if (shuffled) return _with(items: items, order: order, gone: gone);
+    final kept = gone;
+    return _with(
+      items: [for (final i in order) items[i]],
+      order: _inOrder(order.length),
+      gone: kept == null ? null : order.indexOf(kept),
+    );
+  }
+
+  /// Play the track at this place in [order].
+  PlayQueue<T> jump(int to) => to < 0 || to >= order.length ? this : _move(to);
+
+  /// Put a track right after the current one.
+  /// It gets that place in [items] too, so that it stays there when shuffle goes off.
+  PlayQueue<T> playNext(T item) {
+    final current = _index;
+    if (current == null) return append(item);
+    final place = current + 1;
+    int shifted(int i) => i >= place ? i + 1 : i;
+    return _with(
+      items: [...items]..insert(place, item),
+      order: [for (final i in order) shifted(i)]..insert(at + 1, place),
+      gone: gone == null ? null : shifted(gone!),
+    );
+  }
+
+  /// Put a track at the end.
+  PlayQueue<T> append(T item) => _arrange([...items, item], [...order, items.length]);
+
+  /// Move a track that is still to come. Both are places in [order]; [to] counts without the moved track.
+  PlayQueue<T> moveLater(int from, int to) {
+    if (from <= at || from >= order.length || to <= at || to >= order.length) return this;
+    final next = [...order];
+    next.insert(to, next.removeAt(from));
+    return _arrange(items, next);
+  }
+
+  /// Take out a track that is still to come.
+  PlayQueue<T> drop(int place) {
+    if (place <= at || place >= order.length) return this;
+    final index = order[place];
+    final gone = this.gone;
+    return _with(
+      items: [...items]..removeAt(index),
+      order: [
+        for (final i in order)
+          if (i != index) i > index ? i - 1 : i,
+      ],
+      gone: gone != null && gone > index ? gone - 1 : gone,
+    );
+  }
 }

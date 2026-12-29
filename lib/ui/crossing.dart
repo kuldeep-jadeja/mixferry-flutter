@@ -5,72 +5,65 @@ import 'package:provider/provider.dart';
 
 import '../data/models.dart';
 import '../state/library.dart';
-import 'icons.dart';
+import 'sea.dart';
 import 'theme.dart';
 
 /// Import progress, drawn as a ferry on its way from Spotify. The position is the real share of songs.
 class Crossing extends StatelessWidget {
-  const Crossing(this.playlist, {super.key});
+  const Crossing(this.playlist, {super.key, required this.tide});
   final Playlist playlist;
+  final Tide tide;
 
   @override
   Widget build(BuildContext context) {
-    final p = context.palette;
     final across = playlist.tracks - playlist.pending;
     final share = playlist.tracks == 0 ? 0.0 : across / playlist.tracks;
     final reading = playlist.status == ImportStatus.queued;
-    final text = reading
-        ? 'Reading the playlist from Spotify'
-        : '$across of ${playlist.tracks} songs across';
+    final text = reading ? 'Reading the playlist from Spotify' : '$across of ${playlist.tracks} songs across';
     final still = MediaQuery.disableAnimationsOf(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-      decoration: BoxDecoration(color: p.surface, borderRadius: BorderRadius.circular(16)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          DefaultTextStyle(
-            style: Theme.of(context).textTheme.labelLarge!,
-            child: const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [Text('Spotify'), Text('Mixferry')],
-            ),
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(20),
+      child: ColoredBox(
+        color: tide.base,
+        child: TweenAnimationBuilder(
+          tween: Tween(end: share),
+          duration: still ? Duration.zero : const Duration(milliseconds: 600),
+          curve: Curves.easeOut,
+          builder: (context, value, words) => Water(
+            color: tide.deep,
+            swell: const Swell(height: 6, length: 210),
+            top: 34,
+            ferry: () => value,
+            ferryColor: tide.on,
+            ferryWidth: 40,
+            child: words,
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: 4, bottom: 10),
-            child: TweenAnimationBuilder(
-              tween: Tween(end: share),
-              duration: still ? Duration.zero : const Duration(milliseconds: 600),
-              curve: Curves.easeOut,
-              builder: (context, value, ferry) => SizedBox(
-                height: 28,
-                child: Stack(
-                  children: [
-                    Align(
-                      alignment: Alignment.bottomCenter,
-                      child: Container(height: 3, color: p.control),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 58, 20, 16),
+            child: DefaultTextStyle(
+              style: Theme.of(context).textTheme.labelLarge!.copyWith(color: Colors.white),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [Text('Spotify'), Text('Mixferry')],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    text,
+                    style: Theme.of(context).textTheme.bodyMedium!.copyWith(
+                      color: Colors.white,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                    Align(
-                      alignment: Alignment.bottomLeft,
-                      child: FractionallySizedBox(
-                        widthFactor: value,
-                        child: Container(height: 3, color: p.accent),
-                      ),
-                    ),
-                    Align(
-                      alignment: Alignment(value * 2 - 1, 1),
-                      child: Padding(padding: const EdgeInsets.only(bottom: 3), child: ferry),
-                    ),
-                  ],
-                ),
+                  ),
+                  // The key restarts the clock on progress.
+                  _SlowNote(key: ValueKey('${playlist.status}-$across'), reading: reading),
+                ],
               ),
-              child: const Ferry(),
             ),
           ),
-          Text(text, style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
-          // The key restarts the clock on progress.
-          _SlowNote(key: ValueKey('${playlist.status}-$across'), reading: reading),
-        ],
+        ),
       ),
     );
   }
@@ -112,7 +105,10 @@ class _SlowNoteState extends State<_SlowNote> {
         : 'You can close this page; nothing is lost.';
     return Semantics(
       liveRegion: true,
-      child: Text('$reason $close', style: TextStyle(color: context.palette.muted)),
+      child: Text(
+        '$reason $close',
+        style: Theme.of(context).textTheme.bodyMedium!.copyWith(color: Colors.white),
+      ),
     );
   }
 }
