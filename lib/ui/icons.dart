@@ -7,6 +7,7 @@ enum Glyph {
   play('<path d="M5 3.5v9l7.500-4.500z" fill="#000" stroke="none"/>'),
   pause('<path d="M4.500 3.500h2.500v9H4.500zM9 3.500h2.500v9H9z" fill="#000" stroke="none"/>'),
   add('<path d="M8 3v10M3 8h10"/>'),
+  search('<circle cx="7" cy="7" r="4.250"/><path d="M10.200 10.200 13.500 13.500"/>'),
   close('<path d="M4 4l8 8M12 4l-8 8"/>'),
   up('<path d="M3.500 10 8 5.500l4.500 4.500"/>'),
   down('<path d="M3.500 6 8 10.500 12.500 6"/>'),

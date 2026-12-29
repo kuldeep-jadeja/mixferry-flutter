@@ -33,7 +33,18 @@ abstract class Backend {
   Future<String> requestImport(String spotifyId);
 
   /// Ask for a search and wait for the answer. Saved searches come back at once.
-  Future<SearchAnswer> search(String query, {required bool Function() cancelled});
+  /// [videos] adds ordinary videos to the songs, for a song that YouTube Music does not have.
+  Future<SearchAnswer> search(
+    String query, {
+    bool videos = false,
+    required bool Function() cancelled,
+  });
+
+  /// True when the user may choose which video belongs to this song.
+  bool canChooseVideo(Track track);
+
+  /// Gives a song a video from a search, in every playlist. Returns the song as it is now.
+  Future<Track> chooseVideo(String trackId, String searchId, String youtubeId);
 
   Future<String> createPlaylist(String title);
   Future<void> renamePlaylist(String id, String title);

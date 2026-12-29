@@ -60,7 +60,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   void _onLibrary() {
     final p = _library.find(widget.id);
     if (p == null) return;
-    final version = '${p.status}-${p.tracks}-${p.pending}';
+    final version = '${p.status}-${p.tracks}-${p.pending}-${_library.revision}';
     if (version == _version) return;
     _version = version;
     unawaited(_reload());
@@ -124,6 +124,14 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
     final others = [..._tracks!]..removeAt(from);
     final before = to < others.length ? others[to].id : null;
     _change(others..insert(to, track), Edit.move(track.id, before));
+  }
+
+  /// The song is the same everywhere, so every playlist and the player get the new video.
+  Future<void> _choose(Track track, String searchId, String youtubeId) async {
+    _player.replaceVideo(await _library.backend.chooseVideo(track.id, searchId, youtubeId));
+    // This screen may be gone and the same playlist open again, so tell every screen.
+    _library.songsChanged();
+    await _library.refresh();
   }
 
   void _rename() {
@@ -191,6 +199,11 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 ? (track) => _change([...tracks]..remove(track), Edit.remove(track.id))
                 : null,
             onMove: own ? _move : null,
+            canChoose: library.backend.canChooseVideo,
+            onChoose: _choose,
+            onChooseFailed: (e) {
+              if (mounted) setState(() => _error = errorText(e));
+            },
           ),
         ],
         if (own && tracks != null && tracks.isEmpty) ...[

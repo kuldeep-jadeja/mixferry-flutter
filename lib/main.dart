@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
@@ -30,6 +32,13 @@ Future<Backend> _openBackend() async {
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // The typeface is in assets/fonts, so the app looks the same without a connection.
+  GoogleFonts.config.allowRuntimeFetching = false;
+  LicenseRegistry.addLicense(() async* {
+    yield LicenseEntryWithLineBreaks(const [
+      'Instrument Sans',
+    ], await rootBundle.loadString('assets/fonts/OFL.txt'));
+  });
   final backend = await _openBackend();
   runApp(
     MixferryApp(

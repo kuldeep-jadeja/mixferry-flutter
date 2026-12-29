@@ -41,9 +41,15 @@ class FakeSites {
   /// The songs that YouTube Music knows.
   List<FakeSong> music = songs;
 
+  /// The ordinary videos that YouTube knows.
+  List<FakeSong> videos = const [];
+
   /// The status of the next answers from YouTube's search.
   int youtubeStatus = 200;
   bool offline = false;
+
+  /// Videos that YouTube does not allow in other apps.
+  final blocked = <String>{};
   int searches = 0;
 
   late final client = MockClient((request) async {
@@ -103,8 +109,29 @@ class FakeSites {
           ],
         });
       default:
-        // YouTube's ordinary search finds nothing; every video may be embedded.
-        return _json({'contents': <Object>[]});
+        if (request.url.path == '/oembed') {
+          final isBlocked = blocked.any(request.url.queryParameters['url']!.contains);
+          return http.Response('{}', isBlocked ? 401 : 200);
+        }
+        return _json({
+          'contents': [
+            for (final v in videos)
+              {
+                'videoRenderer': {
+                  'videoId': v.id,
+                  'title': {
+                    'runs': [_run(v.title)],
+                  },
+                  'ownerText': {
+                    'runs': [_run(v.artist)],
+                  },
+                  'lengthText': {
+                    'simpleText': '${v.seconds ~/ 60}:${(v.seconds % 60).toString().padLeft(2, '0')}',
+                  },
+                },
+              },
+          ],
+        });
     }
   });
 }

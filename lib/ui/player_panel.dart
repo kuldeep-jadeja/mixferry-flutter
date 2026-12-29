@@ -66,6 +66,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
         if (_ready) _video.play();
       case 'pause':
         if (_ready) _video.pause();
+      case 'toggle':
+        // The one button of a headset.
+        if (_ready) _player.queue.playing ? _video.pause() : _video.play();
       case 'next':
         _player.next();
       case 'previous':
@@ -143,7 +146,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
           setState(() => _problem = 'YouTube is not playing these videos right now. Try again later.');
         } else {
           setState(() => _problem = 'YouTube could not play that song, so it was skipped.');
-          _player.next(ended: true);
+          _player.skipBroken();
         }
       case VideoEvent.unavailable:
         _player.setPlaying(false);

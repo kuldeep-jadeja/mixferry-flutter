@@ -34,6 +34,15 @@ class Player extends ChangeNotifier {
     if (listId == this.listId) _set(queue.replaceItems(tracks, (t) => t.id));
   }
 
+  /// A song got another video. When it is the current one, the new video starts.
+  void replaceVideo(Track track) {
+    final isOther = this.track?.id == track.id && this.track?.youtubeId != track.youtubeId;
+    final next = queue.mapItems((t) => t.id == track.id ? track : t);
+    _set(isOther ? next.restart() : next);
+  }
+
+  /// The current video cannot be played, so go on without it.
+  void skipBroken() => _set(queue.next(ended: true, broken: true, canPlay: _canPlay));
   void next({bool ended = false}) => _set(queue.next(ended: ended, canPlay: _canPlay));
   void previous() => _set(queue.previous(canPlay: _canPlay));
   void toggleShuffle() => _set(queue.setShuffle(!queue.shuffled));

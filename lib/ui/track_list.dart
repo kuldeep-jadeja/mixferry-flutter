@@ -7,6 +7,7 @@ import '../state/player.dart';
 import 'add_panel.dart';
 import 'icons.dart';
 import 'theme.dart';
+import 'video_panel.dart';
 import 'widgets.dart';
 
 String clock(int ms) {
@@ -23,6 +24,9 @@ class TrackList extends StatefulWidget {
     this.onAdd,
     this.onRemove,
     this.onMove,
+    this.canChoose,
+    this.onChoose,
+    this.onChooseFailed,
   });
   final List<Track> tracks;
   final void Function(int index) onPlay;
@@ -36,16 +40,35 @@ class TrackList extends StatefulWidget {
   /// Gives every song a handle to change the order.
   final void Function(int from, int to)? onMove;
 
+  /// Which songs may get another video. The button shows on songs without one and on the current song:
+  /// that is where a missing or a wrong video is noticed.
+  final bool Function(Track track)? canChoose;
+  final Future<void> Function(Track track, String searchId, String youtubeId)? onChoose;
+
+  /// For a choice that failed after the user had closed its panel, which shows the problem otherwise.
+  final void Function(Object error)? onChooseFailed;
+
   @override
   State<TrackList> createState() => _TrackListState();
 }
 
+enum _Panel { add, video }
+
 class _TrackListState extends State<TrackList> {
   /// With the id, so that the panel closes when an update puts another song in this row.
-  (int, String)? _adding;
+  (int, String, _Panel)? _open;
+
+  /// Read once for the whole list: the rows are built outside of [build].
+  String? _currentId;
+
+  void _toggle(int index, Track track, _Panel panel) => setState(() {
+    final next = (index, track.id, panel);
+    _open = _open == next ? null : next;
+  });
 
   @override
   Widget build(BuildContext context) {
+    _currentId = context.select<Player, String?>((player) => player.track?.id);
     final tracks = widget.tracks;
     final canMove = widget.onMove != null && tracks.length > 1;
     if (!canMove) {
@@ -70,7 +93,11 @@ class _TrackListState extends State<TrackList> {
   Widget _row(int index, bool canMove) {
     final track = widget.tracks[index];
     final last = widget.tracks.length - 1;
-    final isAdding = _adding == (index, track.id);
+    final isAdding = _open == (index, track.id, _Panel.add);
+    final isChoosing = _open == (index, track.id, _Panel.video);
+    final isMissing = track.status == TrackStatus.noMatch;
+    final canChoose = widget.onChoose != null && (widget.canChoose?.call(track) ?? false);
+    final isCurrent = _currentId == track.id;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -95,15 +122,32 @@ class _TrackListState extends State<TrackList> {
                 ),
               ),
             Expanded(
-              child: _Song(track, onTap: track.canPlay ? () => widget.onPlay(index) : null),
+              child: _Song(
+                track,
+                onTap: track.canPlay
+                    ? () => widget.onPlay(index)
+                    : canChoose && isMissing
+                    ? () => _toggle(index, track, _Panel.video)
+                    : null,
+              ),
             ),
+            if (canChoose && (isMissing || isCurrent || isChoosing))
+              RoundButton(
+                // Not a cross: in an own playlist that is the button next to it, which takes the song out.
+                isChoosing ? Glyph.up : Glyph.search,
+                label: isMissing
+                    ? 'Choose a video for ${track.title}'
+                    : 'Choose another video for ${track.title}',
+                isOn: isChoosing,
+                onPressed: () => _toggle(index, track, _Panel.video),
+              ),
             if (widget.onAdd != null)
               RoundButton(
                 isAdding ? Glyph.close : Glyph.add,
                 label: 'Add ${track.title} to a playlist',
                 isOn: isAdding,
                 onPressed: track.canPlay
-                    ? () => setState(() => _adding = isAdding ? null : (index, track.id))
+                    ? () => _toggle(index, track, _Panel.add)
                     : null,
               ),
             if (widget.onRemove != null)
@@ -119,6 +163,23 @@ class _TrackListState extends State<TrackList> {
             key: ValueKey(track.id),
             track: track,
             onAdd: (playlistId) => widget.onAdd!(track, playlistId),
+          ),
+        if (isChoosing && canChoose)
+          VideoPanel(
+            key: ValueKey(track.id),
+            track: track,
+            onChoose: (searchId, youtubeId) async {
+              // The user may open another panel in the meantime. That one stays open.
+              bool isOpen() => mounted && _open == (index, track.id, _Panel.video);
+              final onFailed = widget.onChooseFailed;
+              try {
+                await widget.onChoose!(track, searchId, youtubeId);
+              } catch (e) {
+                if (isOpen()) rethrow;
+                onFailed?.call(e);
+              }
+              if (isOpen()) setState(() => _open = null);
+            },
           ),
       ],
     );
@@ -154,30 +215,38 @@ class _Song extends StatelessWidget {
           child: LayoutBuilder(
             builder: (context, box) {
               final narrow = box.maxWidth < 520;
+              // Next to three buttons on a phone, the title needs the room.
+              final stateBelow = box.maxWidth < 240 && track.status == TrackStatus.noMatch;
               final muted = TextStyle(
                 color: p.muted,
                 fontFeatures: const [FontFeature.tabularFigures()],
               );
-              final stateText = Text(state, style: isCurrent ? muted.copyWith(color: p.accent) : muted);
+              final stateText = Text(
+                state,
+                textAlign: TextAlign.right,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: isCurrent ? muted.copyWith(color: p.accent) : muted,
+              );
               return Padding(
                 padding: EdgeInsets.symmetric(vertical: 8, horizontal: narrow ? 4 : 12),
                 child: Row(
                   children: [
-                    Opacity(opacity: onTap == null ? 0.5 : 1, child: Cover(track.imageUrl)),
+                    Opacity(opacity: track.canPlay ? 1 : 0.5, child: Cover(track.imageUrl)),
                     const SizedBox(width: 14),
                     Expanded(
                       flex: 3,
                       child: TwoLines(
                         track.title,
-                        track.artists.join(', '),
-                        titleColor: onTap == null
+                        stateBelow ? state : track.artists.join(', '),
+                        titleColor: !track.canPlay
                             ? p.muted
                             : isCurrent
                             ? p.accent
                             : null,
                       ),
                     ),
-                    const SizedBox(width: 14),
+                    if (!stateBelow) const SizedBox(width: 14),
                     if (box.maxWidth > 640) ...[
                       Expanded(
                         flex: 2,
@@ -191,10 +260,18 @@ class _Song extends StatelessWidget {
                       const SizedBox(width: 14),
                     ],
                     // A phone shows the length only when there is nothing else to say.
-                    if (narrow)
-                      state.isEmpty ? Text(clock(track.durationMs), style: muted) : stateText
+                    if (stateBelow)
+                      const SizedBox.shrink()
+                    else if (narrow)
+                      state.isEmpty
+                          ? Text(clock(track.durationMs), style: muted)
+                          : ConstrainedBox(
+                              // Leaves room for the title, also with large text.
+                              constraints: BoxConstraints(maxWidth: box.maxWidth * 0.4),
+                              child: stateText,
+                            )
                     else ...[
-                      SizedBox(width: 96, child: Align(alignment: Alignment.centerRight, child: stateText)),
+                      SizedBox(width: 104, child: Align(alignment: Alignment.centerRight, child: stateText)),
                       SizedBox(
                         width: 58,
                         child: Text(clock(track.durationMs), textAlign: TextAlign.right, style: muted),

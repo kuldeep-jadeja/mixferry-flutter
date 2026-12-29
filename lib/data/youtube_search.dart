@@ -180,7 +180,7 @@ class YouTubeSearch {
   ).take(limit).toList();
 
   /// YouTube answers 200 here only for videos that may be shown in other apps.
-  Future<bool> _canEmbed(String videoId) async {
+  Future<bool> canEmbed(String videoId) async {
     final response = await _client
         .get(
           Uri.https('www.youtube.com', '/oembed', {
@@ -196,7 +196,7 @@ class YouTubeSearch {
 
   Future<Match?> _firstPlayable(List<Match> matches) async {
     for (final match in matches.take(3)) {
-      if (await _canEmbed(match.candidate.videoId)) return match;
+      if (await canEmbed(match.candidate.videoId)) return match;
     }
     return null;
   }
@@ -212,5 +212,13 @@ class YouTubeSearch {
   Future<List<Candidate>> searchSongs(String query) async {
     final songs = await _music(query, 20);
     return songs.isNotEmpty ? songs : _videos(query, const [], 20);
+  }
+
+  /// Songs and ordinary videos together, for a person who looks for one exact recording.
+  Future<List<Candidate>> searchVideos(String query) async {
+    final songs = await _music(query, 5);
+    final known = {for (final s in songs) s.videoId};
+    final videos = await _videos(query, const [], 8);
+    return [...songs, ...videos.where((v) => !known.contains(v.videoId))];
   }
 }

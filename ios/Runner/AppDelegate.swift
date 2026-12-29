@@ -69,6 +69,7 @@ import UIKit
     let center = MPRemoteCommandCenter.shared()
     center.playCommand.isEnabled = true
     center.pauseCommand.isEnabled = true
+    center.togglePlayPauseCommand.isEnabled = true
     center.nextTrackCommand.isEnabled = true
     center.previousTrackCommand.isEnabled = true
 
@@ -78,6 +79,10 @@ import UIKit
     }
     center.pauseCommand.addTarget { [weak self] _ in
       self?.mediaChannel?.invokeMethod("onAction", arguments: "pause")
+      return .success
+    }
+    center.togglePlayPauseCommand.addTarget { [weak self] _ in
+      self?.mediaChannel?.invokeMethod("onAction", arguments: "toggle")
       return .success
     }
     center.nextTrackCommand.addTarget { [weak self] _ in

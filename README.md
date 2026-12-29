@@ -8,6 +8,7 @@ This is the Android and iOS app. The website, its worker and the database live i
 
 - Bring over a public Spotify playlist from its link, and update it later.
 - Search for songs and save them in your own playlists. Rename, reorder and remove as you like.
+- Choose the video yourself when a song has none or the wrong one (on-phone mode only).
 - Play queue with shuffle, repeat all and repeat one.
 - Media controls outside the app: a notification on Android, Now Playing on iOS.
 - Layouts for phones and tablets.
@@ -83,5 +84,5 @@ Android release builds are still signed with the debug key. Add your own signing
 
 - **Spotify reading is unofficial.** The first 100 songs come from the public embed page. Longer playlists need an API that often refuses; then only the first 100 are imported. The app stops at about 2,000 songs.
 - **YouTube search is unofficial.** Google blocks an address that searches too fast. The app rests about three seconds between songs, and pauses for 5 minutes to 1 hour after a refusal, so a long playlist takes a while to match.
-- **Some songs get no video.** When no result is close enough in title, artist and length, the song is marked as not found instead of playing the wrong one.
+- **Some songs get no video.** When no result is close enough in title, artist and length, the song is marked as not found instead of playing the wrong one. You can then choose a video yourself.
 - **Background playback may break YouTube's rules.** The app keeps the player running in the background, which YouTube's terms for embedded players do not allow. Review this before you publish to an app store.

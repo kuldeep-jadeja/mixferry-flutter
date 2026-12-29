@@ -1,10 +1,17 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:google_fonts/google_fonts.dart';
 import 'package:mixferry/app.dart';
 import 'package:mixferry/data/backend.dart';
 import 'package:mixferry/data/models.dart';
+import 'package:mixferry/state/library.dart';
+import 'package:mixferry/state/player.dart';
 import 'package:mixferry/ui/theme.dart';
+import 'package:mixferry/ui/track_list.dart';
 import 'package:mixferry/ui/widgets.dart';
+import 'package:provider/provider.dart';
 
 Track _track(String id, String title) => Track(
   id: id,
@@ -47,8 +54,28 @@ class _Memory implements Backend {
   }
 
   @override
-  Future<SearchAnswer> search(String query, {required bool Function() cancelled}) async =>
-      SearchAnswer(query, query == 'nothing' ? const [] : results);
+  Future<SearchAnswer> search(
+    String query, {
+    bool videos = false,
+    required bool Function() cancelled,
+  }) async => SearchAnswer(query, query == 'nothing' ? const [] : results);
+
+  @override
+  bool canChooseVideo(Track track) => true;
+
+  /// Holds back the answer to a choice.
+  Completer<void>? gate;
+  @override
+  Future<Track> chooseVideo(String trackId, String searchId, String youtubeId) async {
+    await gate?.future;
+    late Track chosen;
+    for (final list in lists.values) {
+      final at = list.indexWhere((t) => t.id == trackId);
+      if (at >= 0) chosen = list[at] = list[at].resolved(TrackStatus.matched, youtubeId: youtubeId);
+    }
+    return chosen;
+  }
+
   @override
   Future<String> createPlaylist(String title) async {
     names[title] = title;
@@ -170,6 +197,138 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Ours'), findsOneWidget);
     semantics.dispose();
+  });
+
+  testWidgets('a song without a video gets one that the user chooses', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    memory.names['Mine'] = 'Mine';
+    memory.lists['Mine'] = [_track('a', 'Yellow').resolved(TrackStatus.noMatch)];
+    await tester.enterText(find.byType(TextField), 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M');
+    await tester.tap(find.text('Bring it over'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Library'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Mine'));
+    await tester.pumpAndSettle();
+    expect(find.text('No video found'), findsOneWidget);
+
+    await tester.tap(label('Choose a video for Yellow'));
+    await tester.pumpAndSettle();
+    expect(find.text('On Spotify this song is 4:27 long.'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Yellow Coldplay');
+    await tester.tap(find.text('Clocks'));
+    await tester.pumpAndSettle();
+    expect(memory.lists['Mine']!.single.youtubeId, 'b');
+    expect(find.text('No video found'), findsNothing);
+    expect(find.text('Choose the right video'), findsNothing);
+    semantics.dispose();
+  });
+
+  testWidgets('a choice that finishes late reaches the playlist that is open then', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await open(tester);
+    await memory.createPlaylist('Mine');
+    memory.lists['Mine'] = [
+      for (final t in memory.results.take(2)) t.resolved(TrackStatus.noMatch),
+    ];
+    await tester.enterText(find.byType(TextField), 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M');
+    await tester.tap(find.text('Bring it over'));
+    await tester.pumpAndSettle();
+    Future<void> reopen() async {
+      await tester.tap(find.text('Library'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Mine'));
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> choose() async {
+      memory.gate = Completer();
+      await tester.ensureVisible(label('Choose a video for Yellow'));
+      await tester.pumpAndSettle();
+      await tester.tap(label('Choose a video for Yellow'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Fix You'));
+      await tester.pumpAndSettle();
+    }
+
+    // It fails after the user went on to another song: that panel stays, and the problem is shown.
+    await reopen();
+    await choose();
+    // The open panel pushed the next song off the screen.
+    await tester.ensureVisible(label('Choose a video for Clocks'));
+    await tester.pumpAndSettle();
+    await tester.tap(label('Choose a video for Clocks'));
+    await tester.pumpAndSettle();
+    memory.gate!.completeError(const UserError('Not this one'));
+    await tester.pumpAndSettle();
+    expect(find.text('Not this one'), findsOneWidget);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'Clocks Coldplay');
+
+    // It works after the user left and came back.
+    await choose();
+    await reopen();
+    expect(find.text('No video found'), findsNWidgets(2));
+    memory.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('No video found'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  testWidgets('the current song offers another video, and the player switches to it', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final semantics = tester.ensureSemantics();
+    final backend = _Memory();
+    final tracks = [...backend.results];
+    final player = Player()..start('list', tracks, 1);
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider(create: (_) => Library(backend)),
+          ChangeNotifierProvider.value(value: player),
+        ],
+        child: MaterialApp(
+          theme: buildTheme(),
+          home: Material(
+            child: CustomScrollView(
+              slivers: [
+                TrackList(
+                  tracks: tracks,
+                  onPlay: (_) {},
+                  onRemove: (_) {},
+                  onMove: (_, _) {},
+                  canChoose: (_) => true,
+                  onChoose: (track, _, id) async =>
+                      player.replaceVideo(track.resolved(TrackStatus.matched, youtubeId: id)),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(label('Choose another video for Yellow'), findsNothing);
+    await tester.tap(label('Choose another video for Clocks'));
+    await tester.pumpAndSettle();
+    expect(find.text('In use'), findsOneWidget);
+    final before = player.queue.play;
+    await tester.tap(find.text('Fix You').first);
+    await tester.pumpAndSettle();
+    expect((player.track!.id, player.track!.youtubeId), ('b', 'c'));
+    expect(player.queue.play, greaterThan(before));
+    semantics.dispose();
+  });
+
+  testWidgets('the typeface comes with the app', (tester) async {
+    GoogleFonts.config.allowRuntimeFetching = false;
+    addTearDown(() => GoogleFonts.config.allowRuntimeFetching = true);
+    await tester.runAsync(() async {
+      buildTheme(fonts: GoogleFonts.instrumentSansTextTheme);
+      await GoogleFonts.pendingFonts();
+    });
   });
 
   testWidgets('a tablet shows the playlists in the side bar', (tester) async {

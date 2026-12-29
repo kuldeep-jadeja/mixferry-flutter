@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ferry of the logo. Android uses only its shape and gives it a colour of its own. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="28"
+    android:viewportHeight="28">
+    <group android:translateY="4">
+        <path
+            android:fillColor="#FFFFFFFF"
+            android:pathData="M9,1v8l7,-4zM1,11h26l-4,8H5z" />
+    </group>
+</vector>

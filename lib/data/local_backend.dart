@@ -378,10 +378,18 @@ class LocalBackend implements Backend {
 
   static final _spaces = RegExp(r'\s+');
 
+  /// Marks a search that includes ordinary videos. Nobody can type a line break in a search.
+  static const _withVideos = 'videos\n';
+
   @override
-  Future<SearchAnswer> search(String query, {required bool Function() cancelled}) async {
-    final key = query.trim().replaceAll(_spaces, ' ').toLowerCase();
-    if (key.isEmpty || key.length > 100) throw const UserError('Type 1 to 100 characters');
+  Future<SearchAnswer> search(
+    String query, {
+    bool videos = false,
+    required bool Function() cancelled,
+  }) async {
+    final words = query.trim().replaceAll(_spaces, ' ').toLowerCase();
+    if (words.isEmpty || words.length > 100) throw const UserError('Type 1 to 100 characters');
+    final key = videos ? '$_withVideos$words' : words;
     final saved = _searches[key];
     if (saved != null && DateTime.now().difference(saved.at) < _searchLife) {
       return SearchAnswer(key, saved.results);
@@ -454,7 +462,9 @@ class LocalBackend implements Backend {
   }
 
   Future<void> _search(String query) async {
-    final songs = await _youtube.searchSongs(query);
+    final songs = query.startsWith(_withVideos)
+        ? await _youtube.searchVideos(query.substring(_withVideos.length))
+        : await _youtube.searchSongs(query);
     final results = [
       for (final s in songs)
         Track(
@@ -480,10 +490,42 @@ class LocalBackend implements Backend {
     _resolve(track, found?.candidate);
   }
 
+  /// A song from a search is its video. Only songs from Spotify can have the wrong one.
+  @override
+  bool canChooseVideo(Track track) => track.id.startsWith('spotify:');
+
+  @override
+  Future<Track> chooseVideo(String trackId, String searchId, String youtubeId) async {
+    final video = _searches[searchId]?.results.where((t) => t.youtubeId == youtubeId).firstOrNull;
+    if (video == null) throw const UserError('These results are too old. Search again.');
+    var canEmbed = true;
+    try {
+      canEmbed = await _youtube.canEmbed(youtubeId);
+    } catch (e) {
+      // No answer says nothing about the video.
+      debugPrint('Could not check the video: $e');
+    }
+    if (!canEmbed) {
+      throw const UserError('YouTube does not allow this video in other apps. Choose another one.');
+    }
+    final track = _tracks[trackId];
+    if (track == null) throw const UserError('Song not found');
+    _attempts.remove(trackId);
+    final chosen = track.resolved(
+      TrackStatus.matched,
+      youtubeId: youtubeId,
+      album: video.album,
+      imageUrl: video.imageUrl,
+    );
+    _tracks[trackId] = chosen;
+    _changed();
+    return chosen;
+  }
+
   void _resolve(Track track, Candidate? video) {
     _attempts.remove(track.id);
-    // The playlist may have been removed in the meantime.
-    if (!_tracks.containsKey(track.id)) return;
+    // In the meantime the playlist may have been removed, or the user may have chosen a video.
+    if (_tracks[track.id]?.status != TrackStatus.pending) return;
     _tracks[track.id] = track.resolved(
       video == null ? TrackStatus.noMatch : TrackStatus.matched,
       youtubeId: video?.videoId,

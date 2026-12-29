@@ -30,6 +30,14 @@ class Library extends ChangeNotifier {
   List<Playlist>? playlists;
   String? error;
 
+  /// Grows when songs change in a way that the counts of a playlist do not show.
+  int revision = 0;
+
+  void songsChanged() {
+    revision++;
+    if (!_disposed) notifyListeners();
+  }
+
   StreamSubscription<Account?>? _subscription;
   Timer? _timer;
   bool _disposed = false;

@@ -139,11 +139,19 @@ class PlayQueue<T> {
     );
   }
 
+  /// Newer data for single tracks. Order and place stay.
+  PlayQueue<T> mapItems(T Function(T item) update) =>
+      _with(items: [for (final item in items) update(item)], gone: gone);
+
+  /// Play the current track from its beginning.
+  PlayQueue<T> restart() => _index == null ? this : _move(at);
+
   /// [ended] is true when the track finished by itself; only then does "repeat one" apply.
-  PlayQueue<T> next({bool ended = false, CanPlay<T>? canPlay, Random? random}) {
+  /// [broken] is true when it could not play at all: repeating it would only fail again.
+  PlayQueue<T> next({bool ended = false, bool broken = false, CanPlay<T>? canPlay, Random? random}) {
     final ok = canPlay ?? _always;
     if (order.isEmpty) return this;
-    if (ended && repeat == Repeat.one) return _move(at);
+    if (ended && !broken && repeat == Repeat.one) return _move(at);
     final following = order.indexWhere((i) => ok(items[i]), at + 1);
     if (following >= 0) return _move(following);
     final stopped = ended ? withPlaying(false) : this;

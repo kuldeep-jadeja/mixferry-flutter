@@ -57,7 +57,11 @@ class SupabaseBackend implements Backend {
   }
 
   @override
-  Future<SearchAnswer> search(String query, {required bool Function() cancelled}) async {
+  Future<SearchAnswer> search(
+    String query, {
+    bool videos = false,
+    required bool Function() cancelled,
+  }) async {
     await _ensureUser();
     final id = await _db.rpc<String>('request_search', params: {'p_query': query});
     var lost = 0;
@@ -84,6 +88,13 @@ class SupabaseBackend implements Backend {
       await Future<void>.delayed(Duration(seconds: turn < 15 ? 1 : 4));
     }
   }
+
+  /// Songs are shared by everybody who uses the database, so one person cannot change them.
+  @override
+  bool canChooseVideo(Track track) => false;
+  @override
+  Future<Track> chooseVideo(String trackId, String searchId, String youtubeId) =>
+      throw const UserError('The video of a shared song cannot be changed');
 
   @override
   Future<String> createPlaylist(String title) async {

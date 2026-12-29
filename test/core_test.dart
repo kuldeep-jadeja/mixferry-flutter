@@ -88,6 +88,21 @@ void main() {
       expect(q.next(ended: true).current, 'b');
       expect(q.next(ended: true).play, greaterThan(q.play));
     });
+    test('goes on after a broken video, also with "repeat one"', () {
+      final q = empty.start(['a', 'b'], 0).cycleRepeat().cycleRepeat();
+      expect(q.repeat, Repeat.one);
+      expect(q.next(ended: true).current, 'a');
+      expect(q.next(ended: true, broken: true).current, 'b');
+      expect(empty.start(['a'], 0).next(ended: true, broken: true).playing, isFalse);
+    });
+    test('changes a track in its place and starts it again', () {
+      final q = empty.start(['a', 'b', 'c'], 1).replaceItems(['a', 'c'], id);
+      final changed = q.mapItems((s) => s == 'b' ? 'B' : s);
+      expect((changed.current, changed.play, changed.gone), ('B', q.play, q.gone));
+      expect(changed.next().items, ['a', 'c']);
+      expect(changed.restart().play, greaterThan(q.play));
+      expect(empty.restart(), same(empty));
+    });
     test('keeps the track when shuffle changes', () {
       final q = const PlayQueue<int>().start(List.generate(40, (i) => i), 12);
       expect(q.setShuffle(true).current, 12);

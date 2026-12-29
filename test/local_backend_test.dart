@@ -119,6 +119,46 @@ void main() {
     await expectLater(search(b, 'halo'), says('connection'));
   });
 
+  test('the user can choose the video of a song', () async {
+    sites.music = songs.take(2).toList();
+    var b = await open();
+    final id = await b.requestImport(playlistId);
+    await settled(b, id);
+    final halo = (await b.fetchTracks(id)).last;
+    expect((halo.status, b.canChooseVideo(halo)), (TrackStatus.noMatch, true));
+
+    final found = await b.search('coldplay', videos: true, cancelled: () => false);
+    expect(b.canChooseVideo(found.results.first), isFalse, reason: 'a search result is its video');
+    sites.blocked.add('aaaaaaaaaaa');
+    await expectLater(b.chooseVideo(halo.id, found.id, 'aaaaaaaaaaa'), says('does not allow'));
+    await expectLater(b.chooseVideo(halo.id, 'other', 'bbbbbbbbbbb'), says('too old'));
+    expect((await b.chooseVideo(halo.id, found.id, 'bbbbbbbbbbb')).title, 'Halo');
+    expect((await b.fetchLibrary()).single.noMatch, 0);
+
+    // The choice survives closing the app and an update from Spotify, also when a better match exists.
+    await b.flush();
+    sites.music = songs;
+    b = await open();
+    await b.requestImport(playlistId);
+    await settled(b, id);
+    expect((await b.fetchTracks(id)).last.youtubeId, 'bbbbbbbbbbb');
+  });
+
+  test('a search for a video has room for ordinary videos', () async {
+    sites.music = [
+      for (var i = 0; i < 20; i++) (id: 'song$i', title: 'Halo', artist: 'Beyoncé', seconds: 261),
+    ];
+    sites.videos = [
+      (id: 'song0', title: 'Halo', artist: 'Beyoncé', seconds: 261),
+      (id: 'live', title: 'Halo (Live)', artist: 'A fan', seconds: 300),
+    ];
+    final b = await open();
+    final found = await b.search('halo', videos: true, cancelled: () => false);
+    expect(found.results.map((t) => t.youtubeId), ['song0', 'song1', 'song2', 'song3', 'song4', 'live']);
+    // The ordinary search keeps its own answer.
+    expect((await search(b, 'halo')).results, hasLength(20));
+  });
+
   test('own playlists: add, move, remove, rename', () async {
     final b = await open();
     final id = await b.createPlaylist(' Mine ');
