@@ -1,17 +1,87 @@
-# mixferry
+# Mixferry (Flutter app)
 
-Bring a Spotify playlist across and play it on YouTube.
+Paste a public Spotify playlist link. Mixferry finds each song on YouTube and plays the list in a YouTube player. You can also search for a single song, play it, and save it in a playlist of your own, in the order you like.
 
-## Getting Started
+This is the Android and iOS app. The website, its worker and the database live in a separate repository.
 
-This project is a starting point for a Flutter application.
+## Features
 
-A few resources to get you started if this is your first Flutter project:
+- Bring over a public Spotify playlist from its link, and update it later.
+- Search for songs and save them in your own playlists. Rename, reorder and remove as you like.
+- Play queue with shuffle, repeat all and repeat one.
+- Media controls outside the app: a notification on Android, Now Playing on iOS.
+- Layouts for phones and tablets.
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+## Two ways to run
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+| | On this phone (default) | Shared with the website |
+| --- | --- | --- |
+| Needs a server | No | Supabase and the Mixferry worker |
+| Library is kept in | A JSON file on the phone | The website's database |
+| Spotify and YouTube are read by | The app | The worker |
+| Login | None | Guest account, optional Google login |
+
+The app uses Supabase only when both `SUPABASE_URL` and `SUPABASE_KEY` are set at build time.
+
+## Set up
+
+You need a Flutter SDK that includes Dart 3.11.5 or later. For iOS you also need a Mac with Xcode and CocoaPods; the app supports iOS 15 and later.
+
+```sh
+flutter pub get
+flutter run
+```
+
+### Share the library with the website
+
+1. Copy `env.example.json` to `env.json`. Git ignores this file.
+2. Fill in the Supabase project URL and the **publishable** key. Never use the secret key here: anything built into the app can be read by the people who install it.
+3. Turn on **anonymous sign-ins** in Supabase.
+4. For Google login, turn on the Google provider and **manual linking**, and add `com.mixferry.mixferry://login-callback` to the redirect URLs.
+5. Run the app with the file:
+
+```sh
+flutter run --dart-define-from-file=env.json
+```
+
+Imports and searches are answered only while the website's worker is running.
+
+## Project layout
+
+```
+lib/
+  core/    Matching rules, song keys, Spotify links and the play queue. No network.
+  data/    The two backends, the Spotify reader and the YouTube search.
+  state/   Library and player state (provider).
+  ui/      Screens, player, theme and widgets.
+android/   Background web view and the media playback service.
+ios/       Audio session, Now Playing and remote commands.
+test/      Unit, backend and widget tests.
+```
+
+`lib/data/backend.dart` is the interface that both backends implement.
+
+## Checks
+
+```sh
+flutter analyze
+flutter test
+```
+
+## Build a release
+
+```sh
+flutter build apk --release
+flutter build ipa --release
+```
+
+Add `--dart-define-from-file=env.json` to share the library with the website.
+
+Android release builds are still signed with the debug key. Add your own signing config in `android/app/build.gradle.kts` before you publish the app.
+
+## Limits to know about
+
+- **Spotify reading is unofficial.** The first 100 songs come from the public embed page. Longer playlists need an API that often refuses; then only the first 100 are imported. The app stops at about 2,000 songs.
+- **YouTube search is unofficial.** Google blocks an address that searches too fast. The app rests about three seconds between songs, and pauses for 5 minutes to 1 hour after a refusal, so a long playlist takes a while to match.
+- **Some songs get no video.** When no result is close enough in title, artist and length, the song is marked as not found instead of playing the wrong one.
+- **Background playback may break YouTube's rules.** The app keeps the player running in the background, which YouTube's terms for embedded players do not allow. Review this before you publish to an app store.
