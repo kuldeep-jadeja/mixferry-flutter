@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart' hide Page;
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
-import '../core/spotify_link.dart';
+import '../core/playlist_link.dart';
 import '../data/backend.dart';
 import '../data/models.dart';
 import '../state/library.dart';
@@ -15,7 +16,7 @@ import 'widgets.dart';
 
 String _summary(Playlist p) {
   if (p.status == ImportStatus.failed) return p.error ?? 'The import failed';
-  if (p.status == ImportStatus.queued) return 'Reading from Spotify';
+  if (p.status == ImportStatus.queued) return 'Reading from ${p.from!.source.label}';
   if (p.pending > 0) return '${p.tracks - p.pending} of ${p.tracks} songs across';
   final missing = p.noMatch > 0 ? ', ${p.noMatch} without a video' : '';
   return '${songCount(p.tracks - p.noMatch)}$missing';
@@ -258,9 +259,12 @@ class _Welcome extends StatelessWidget {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Heading('Bring a Spotify playlist across', size: 38),
+        const Heading('Bring a playlist across', size: 38),
         const SizedBox(height: 10),
-        const Lead('Mixferry finds each song on YouTube and plays the list here. No account needed.'),
+        Lead(
+          'Use a link from ${context.read<Library>().sourceNames('or')}. Mixferry plays the whole list here, from YouTube. '
+          'No account needed.',
+        ),
         const SizedBox(height: 24),
         const _ImportForm(),
         ...problems,
@@ -281,6 +285,21 @@ class _ImportFormState extends State<_ImportForm> {
   bool _busy = false;
   String? _error;
 
+  /// What is in the field now. The button names its source, so that the user sees that it was understood.
+  PlaylistLink? _found;
+
+  @override
+  void initState() {
+    super.initState();
+    _link.addListener(_read);
+  }
+
+  void _read() => setState(() {
+    final found = findPlaylistLink(_link.text);
+    if (found != _found) _error = null;
+    _found = found;
+  });
+
   @override
   void dispose() {
     _link.dispose();
@@ -288,14 +307,15 @@ class _ImportFormState extends State<_ImportForm> {
   }
 
   Future<void> _submit() async {
-    final id = findPlaylistLink(_link.text);
-    if (id == null) {
+    final library = context.read<Library>();
+    final link = _found;
+    if (link == null) {
       return setState(
         () => _error =
-            'That is not a Spotify playlist link. In Spotify, use Share, then Copy link to playlist.',
+            'That is not a playlist link. Open the playlist in ${library.sourceNames('or')}, '
+            'choose Share, then copy the link.',
       );
     }
-    final library = context.read<Library>();
     final nav = context.read<Nav>();
     setState(() {
       _busy = true;
@@ -303,7 +323,7 @@ class _ImportFormState extends State<_ImportForm> {
     });
     String? error;
     try {
-      final playlist = await library.backend.requestImport(id);
+      final playlist = await library.backend.requestImport(link);
       await library.refresh();
       if (mounted) _link.clear();
       nav.open(Nav.playlist(playlist));
@@ -317,11 +337,31 @@ class _ImportFormState extends State<_ImportForm> {
     });
   }
 
+  Future<void> _paste() async {
+    final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text?.trim() ?? '';
+    if (!mounted) return;
+    if (text.isEmpty) {
+      return setState(() => _error = 'There is nothing to paste. Copy a playlist link first.');
+    }
+    _error = null;
+    _link.text = text;
+  }
+
   @override
   Widget build(BuildContext context) => EntryForm(
-    label: 'Spotify playlist link',
-    hint: 'open.spotify.com/playlist/…',
-    button: _busy ? 'Bringing it over' : 'Bring it over',
+    label: '${context.read<Library>().sourceNames('or')} playlist link',
+    hint: 'https://…',
+    inField: Padding(
+      padding: const EdgeInsets.only(right: 4),
+      child: _link.text.isEmpty
+          ? Pill('Paste', look: Look.quiet, onPressed: _paste)
+          : RoundButton(Glyph.close, label: 'Empty the field', iconSize: 18, onPressed: _link.clear),
+    ),
+    button: _busy
+        ? 'Bringing it over'
+        : _found == null
+        ? 'Bring it over'
+        : 'Bring it over from ${_found!.source.label}',
     controller: _link,
     keyboard: TextInputType.url,
     action: TextInputAction.go,

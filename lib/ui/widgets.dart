@@ -358,6 +358,7 @@ class EntryForm extends StatelessWidget {
     this.below,
     this.isCard = true,
     this.glyph,
+    this.inField,
   });
   final String label;
   final TextEditingController controller;
@@ -380,6 +381,9 @@ class EntryForm extends StatelessWidget {
   /// Makes the button round and small, with this icon instead of its words.
   final Glyph? glyph;
 
+  /// A small button at the end of the field.
+  final Widget? inField;
+
   @override
   Widget build(BuildContext context) {
     void submit() {
@@ -398,7 +402,12 @@ class EntryForm extends StatelessWidget {
         autocorrect: !plainText,
         enableSuggestions: !plainText,
         style: Theme.of(context).textTheme.bodyLarge,
-        decoration: InputDecoration(hintText: hint, counterText: ''),
+        decoration: InputDecoration(
+          hintText: hint,
+          counterText: '',
+          suffixIcon: inField,
+          suffixIconConstraints: const BoxConstraints(minHeight: 48),
+        ),
         onSubmitted: (_) => submit(),
       ),
     );
@@ -445,8 +454,12 @@ class EntryForm extends StatelessWidget {
   }
 }
 
-/// The space at the sides of a page.
-double gutter(BuildContext context) => MediaQuery.sizeOf(context).width > 960 ? 32 : 20;
+/// The space at the sides of a page. On a phone on its side, the camera and the phone's own buttons are
+/// there. Both sides get the same space, so that the page stays in the middle.
+double gutter(BuildContext context) {
+  final bars = MediaQuery.paddingOf(context);
+  return (MediaQuery.sizeOf(context).width > 960 ? 32 : 20) + max(bars.left, bars.right);
+}
 
 /// The scrolling page of every screen.
 class Page extends StatefulWidget {
@@ -489,7 +502,7 @@ class _PageState extends State<Page> {
     final Page(:slivers, :top, :topFills, :isDark, :bottom) = widget;
     final dark = isDark ?? Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      value: systemBars(isDark: dark),
       child: Material(
         color: context.palette.ground,
         child: Stack(

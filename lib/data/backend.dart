@@ -1,3 +1,4 @@
+import '../core/playlist_link.dart';
 import 'models.dart';
 
 /// A problem whose message is written for the person who uses the app.
@@ -31,8 +32,11 @@ abstract class Backend {
   Future<List<Playlist>> fetchLibrary();
   Future<List<Track>> fetchTracks(String playlistId);
 
+  /// Where playlists can be brought over from.
+  List<Source> get sources;
+
   /// Add a playlist, or refresh it when it is already in the library. Returns its id.
-  Future<String> requestImport(String spotifyId);
+  Future<String> requestImport(PlaylistLink link);
 
   /// Ask for a search and wait for the answer. Saved searches come back at once.
   /// [videos] adds ordinary videos to the songs, for a song that YouTube Music does not have.

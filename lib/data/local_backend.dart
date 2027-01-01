@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
 import '../core/match.dart';
+import '../core/playlist_link.dart';
 import 'backend.dart';
 import 'errors.dart';
 import 'models.dart';
@@ -16,7 +17,7 @@ import 'youtube_search.dart';
 class _List {
   _List({
     required this.id,
-    this.spotifyId,
+    this.from,
     this.title,
     this.madeBy,
     this.imageUrl,
@@ -28,7 +29,7 @@ class _List {
 
   factory _List.fromJson(Map<String, dynamic> j) => _List(
     id: j['id'] as String,
-    spotifyId: j['spotify_id'] as String?,
+    from: readSource(j),
     title: j['title'] as String?,
     madeBy: j['made_by'] as String?,
     imageUrl: j['image_url'] as String?,
@@ -40,7 +41,8 @@ class _List {
 
   Map<String, dynamic> toJson() => {
     'id': id,
-    'spotify_id': spotifyId,
+    'spotify_id': from?.source == Source.spotify ? from!.id : null,
+    'youtube_id': from?.source == Source.youtube ? from!.id : null,
     'title': title,
     'made_by': madeBy,
     'image_url': imageUrl,
@@ -51,7 +53,9 @@ class _List {
   };
 
   final String id;
-  final String? spotifyId;
+
+  /// Null for a playlist that was made here.
+  final PlaylistLink? from;
   String? title;
   String? madeBy;
   String? imageUrl;
@@ -68,7 +72,8 @@ class _Saved {
 }
 
 /// Keeps the library in a file on this phone, and does the work of the original's server and worker:
-/// it reads playlists from Spotify and finds the songs on YouTube, one request at a time.
+/// it reads playlists from Spotify and YouTube, and finds the songs of Spotify on YouTube, one request
+/// at a time.
 class LocalBackend implements Backend {
   LocalBackend._(this._file, http.Client client, this._rest)
     : _spotify = SpotifyReader(client),
@@ -177,7 +182,7 @@ class LocalBackend implements Backend {
         final tracks = [for (final id in l.trackIds) _tracks[id]!];
         return Playlist(
           id: l.id,
-          spotifyId: l.spotifyId,
+          from: l.from,
           title: l.title,
           madeBy: l.madeBy,
           // A playlist without its own picture shows the one of its first song.
@@ -205,7 +210,7 @@ class LocalBackend implements Backend {
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${_random.nextInt(0x7fffffff).toRadixString(36)}';
 
   _List _own(String id) => _lists.firstWhere(
-    (l) => l.id == id && l.spotifyId == null,
+    (l) => l.id == id && l.from == null,
     orElse: () => throw const UserError('Playlist not found'),
   );
 
@@ -218,7 +223,7 @@ class LocalBackend implements Backend {
   @override
   Future<String> createPlaylist(String title) async {
     final name = _checkTitle(title);
-    if (_lists.where((l) => l.spotifyId == null).length >= _maxPlaylists) {
+    if (_lists.where((l) => l.from == null).length >= _maxPlaylists) {
       throw const UserError('You can have $_maxPlaylists playlists of your own');
     }
     final list = _List(id: _newId(), title: name, status: ImportStatus.imported);
@@ -249,7 +254,7 @@ class LocalBackend implements Backend {
     final track = _tracks[trackId] ??=
         _searches.values.expand((s) => s.results).where((t) => t.id == trackId).firstOrNull ??
         (throw const UserError('Song not found. Search for it again, then add it.'));
-    // The same video can be two tracks: one from Spotify and one from a search.
+    // The same video can be two tracks: one from Spotify and one from YouTube.
     final isThere = list.trackIds.any(
       (id) => id == trackId || (track.canPlay && _tracks[id]!.youtubeId == track.youtubeId),
     );
@@ -294,7 +299,6 @@ class LocalBackend implements Backend {
 
   /// Tells a backup from any other file.
   static const _backupKind = 'mixferry-library';
-  static final _spotifyId = RegExp(r'^[A-Za-z0-9]{22}$');
 
   @override
   Future<String> Function()? get backUp => () async {
@@ -315,7 +319,7 @@ class LocalBackend implements Backend {
       final data = jsonDecode(text) as Map<String, dynamic>;
       if (data['kind'] != _backupKind) throw const FormatException('Another kind of file');
       lists = [for (final l in data['playlists'] as List) _List.fromJson(l)];
-      if (lists.any((l) => l.spotifyId != null && !_spotifyId.hasMatch(l.spotifyId!))) {
+      if (lists.any((l) => l.from != null && !l.from!.isValid)) {
         throw const FormatException('Not the id of a playlist');
       }
       tracks = {for (final t in (data['tracks'] as List).map((t) => Track.fromJson(t))) t.id: t};
@@ -324,7 +328,7 @@ class LocalBackend implements Backend {
       throw const UserError('This file is not a Mixferry backup.');
     }
     // Everything is read before anything changes, so a damaged file changes nothing.
-    bool isSame(_List a, _List b) => a.id == b.id || (a.spotifyId != null && a.spotifyId == b.spotifyId);
+    bool isSame(_List a, _List b) => a.id == b.id || (a.from != null && a.from == b.from);
     // An import that failed has nothing to lose, so the copy takes its place.
     bool isEmpty(_List l) => l.status == ImportStatus.failed && l.trackIds.isEmpty;
     final missing = <_List>[];
@@ -334,7 +338,7 @@ class LocalBackend implements Backend {
     }
     _lists.removeWhere((m) => missing.any((l) => isSame(m, l)));
     for (final list in missing) {
-      if (list.spotifyId == null) {
+      if (list.from == null) {
         // Made here: there is nothing to import, and every song is in it once.
         list.status = ImportStatus.imported;
         final once = list.trackIds.toSet().toList();
@@ -359,11 +363,15 @@ class LocalBackend implements Backend {
   // Import ---------------------------------------------------------------------
 
   @override
-  Future<String> requestImport(String spotifyId) async {
-    var list = _lists.where((l) => l.spotifyId == spotifyId).firstOrNull;
+  List<Source> get sources => Source.values;
+
+  @override
+  Future<String> requestImport(PlaylistLink link) async {
+    if (link.problem case final problem?) throw UserError(problem);
+    var list = _lists.where((l) => l.from == link).firstOrNull;
     if (list != null && list.status == ImportStatus.queued) return list.id;
     if (list == null) {
-      list = _List(id: _newId(), spotifyId: spotifyId);
+      list = _List(id: _newId(), from: link);
       _lists.insert(0, list);
     } else {
       list
@@ -376,9 +384,13 @@ class LocalBackend implements Backend {
   }
 
   Future<void> _import(_List list) async {
+    final PlaylistLink(:source, :id) = list.from!;
     for (var attempt = 1; ; attempt++) {
       try {
-        final found = await _spotify.read(list.spotifyId!);
+        final found = await switch (source) {
+          Source.spotify => _spotify.read(id),
+          Source.youtube => _youtube.readPlaylist(id, _maxSongs),
+        };
         // The user may have removed the playlist while it was being read.
         if (_lists.contains(list)) _finishImport(list, found);
         return;
@@ -389,7 +401,7 @@ class LocalBackend implements Backend {
           list
             ..status = ImportStatus.failed
             ..error = isConnectionError(e)
-                ? 'Spotify could not be reached. Check your connection.'
+                ? '${source.label} could not be reached. Check your connection.'
                 : errorText(e);
           _changed();
           return;
@@ -555,7 +567,7 @@ class LocalBackend implements Backend {
     _resolve(track, found?.candidate);
   }
 
-  /// A song from a search is its video. Only songs from Spotify can have the wrong one.
+  /// A song from YouTube is its video. Only songs from Spotify can have the wrong one.
   @override
   bool canChooseVideo(Track track) => track.id.startsWith('spotify:');
 

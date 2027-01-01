@@ -13,23 +13,6 @@ import 'models.dart';
  * They can change without notice, so everything that depends on them stays in this file.
  */
 
-class ImportedPlaylist {
-  const ImportedPlaylist({
-    required this.title,
-    this.madeBy,
-    this.imageUrl,
-    this.total,
-    required this.tracks,
-  });
-  final String title;
-  final String? madeBy;
-  final String? imageUrl;
-
-  /// Null when there may be more songs than Spotify let us read.
-  final int? total;
-  final List<Track> tracks;
-}
-
 const _page = 100;
 const _maxTracks = 2000;
 

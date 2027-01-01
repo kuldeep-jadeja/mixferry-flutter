@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../core/playlist_link.dart';
 import 'backend.dart';
 import 'models.dart';
 
@@ -50,10 +51,17 @@ class SupabaseBackend implements Backend {
     }
   }
 
+  /// The worker of the website reads only Spotify.
   @override
-  Future<String> requestImport(String spotifyId) async {
+  List<Source> get sources => const [Source.spotify];
+
+  @override
+  Future<String> requestImport(PlaylistLink link) async {
+    if (!sources.contains(link.source)) {
+      throw UserError('${link.source.label} playlists cannot come across to a shared library yet.');
+    }
     await _ensureUser();
-    return await _db.rpc<String>('request_import', params: {'p_spotify_id': spotifyId});
+    return await _db.rpc<String>('request_import', params: {'p_spotify_id': link.id});
   }
 
   @override

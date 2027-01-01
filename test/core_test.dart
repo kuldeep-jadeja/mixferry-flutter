@@ -2,7 +2,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mixferry/core/match.dart';
 import 'package:mixferry/core/queue.dart';
-import 'package:mixferry/core/spotify_link.dart';
+import 'package:mixferry/core/playlist_link.dart';
 import 'package:mixferry/core/text.dart';
 
 void main() {
@@ -182,7 +182,7 @@ void main() {
       'spotify:playlist:$id',
       ' https://open.spotify.com/embed/playlist/$id ',
     ]) {
-      expect(parsePlaylistLink(ok), id, reason: ok);
+      expect(parsePlaylistLink(ok), const PlaylistLink(Source.spotify, id), reason: ok);
     }
     for (final bad in [
       '',
@@ -195,6 +195,38 @@ void main() {
       expect(parsePlaylistLink(bad), isNull, reason: bad);
       expect(findPlaylistLink('Look: $bad'), isNull, reason: bad);
     }
-    expect(findPlaylistLink('Listen to this\nhttps://open.spotify.com/playlist/$id?si=x now'), id);
+    expect(findPlaylistLink('Listen to this\nhttps://open.spotify.com/playlist/$id?si=x now')?.id, id);
+  });
+
+  test('reads YouTube playlist links', () {
+    const id = 'PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj';
+    for (final ok in [
+      'https://www.youtube.com/playlist?list=$id',
+      'https://youtube.com/playlist?list=$id&si=abc',
+      'm.youtube.com/playlist?list=$id',
+      'https://music.youtube.com/playlist?list=$id&feature=shared',
+      'https://www.youtube.com/watch?v=kPa7bsKwL-c&list=$id&index=2',
+      'https://youtu.be/kPa7bsKwL-c?list=$id',
+      'My mix https://youtube.com/playlist?list=$id look',
+    ]) {
+      expect(findPlaylistLink(ok), const PlaylistLink(Source.youtube, id), reason: ok);
+      expect(findPlaylistLink(ok)!.problem, isNull);
+    }
+    for (final bad in [
+      'https://www.youtube.com/watch?v=kPa7bsKwL-c',
+      'https://youtu.be/kPa7bsKwL-c',
+      'https://www.youtube.com/playlist?list=',
+      'https://www.youtube.com/playlist?list=../x',
+      'https://www.youtube.com/playlist?list=%E0%A4%A',
+      'https://youtube.com.evil.com/playlist?list=$id',
+      'https://evil.com/playlist?list=$id',
+    ]) {
+      expect(findPlaylistLink(bad), isNull, reason: bad);
+    }
+    String? problem(String list) => parsePlaylistLink('https://youtube.com/playlist?list=$list')!.problem;
+    expect(problem('WL'), contains('Only you'));
+    expect(problem('RDkPa7bsKwL-c'), contains('a mix'));
+    expect(problem('UUuAXFkgsw1L7xaCfnd5JJOw'), contains('one channel'));
+    expect(problem('RDCLAK5uy_kmPRjHDECIcuVwnKsx2Ng7fyNgFKWNJFs'), isNull);
   });
 }

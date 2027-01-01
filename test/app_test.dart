@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:mixferry/app.dart';
+import 'package:mixferry/core/playlist_link.dart';
 import 'package:mixferry/data/backend.dart';
 import 'package:mixferry/data/models.dart';
 import 'package:mixferry/data/store.dart';
@@ -16,6 +17,9 @@ import 'package:mixferry/ui/theme.dart';
 import 'package:mixferry/ui/track_list.dart';
 import 'package:mixferry/ui/widgets.dart';
 import 'package:provider/provider.dart';
+import 'package:webview_flutter_platform_interface/webview_flutter_platform_interface.dart';
+
+import 'fake_web_view.dart';
 
 Track _track(String id, String title) => Track(
   id: id,
@@ -30,6 +34,7 @@ Track _track(String id, String title) => Track(
 class _Memory implements Backend {
   final names = <String, String?>{};
   final lists = <String, List<Track>>{};
+  final links = <String, PlaylistLink>{};
   final results = [_track('a', 'Yellow'), _track('b', 'Clocks'), _track('c', 'Fix You')];
 
   @override
@@ -41,7 +46,7 @@ class _Memory implements Backend {
     for (final id in lists.keys.toList().reversed)
       Playlist(
         id: id,
-        spotifyId: id.length == 22 ? id : null,
+        from: links[id],
         title: names[id],
         status: ImportStatus.imported,
         sourceTotal: lists[id]!.length,
@@ -51,10 +56,13 @@ class _Memory implements Backend {
   @override
   Future<List<Track>> fetchTracks(String id) async => [...lists[id]!];
   @override
-  Future<String> requestImport(String id) async {
-    names[id] = 'From Spotify';
-    lists[id] = [...results];
-    return id;
+  List<Source> get sources => Source.values;
+  @override
+  Future<String> requestImport(PlaylistLink link) async {
+    names[link.id] = 'From ${link.source.label}';
+    lists[link.id] = [...results];
+    links[link.id] = link;
+    return link.id;
   }
 
   @override
@@ -156,16 +164,17 @@ void main() {
 
   Future<void> bringOver(WidgetTester tester) async {
     await tester.enterText(find.byType(TextField), 'spotify:playlist:37i9dQZF1DXcBWIGoYBM5M');
-    await tap(tester, find.text('Bring it over'));
+    await tester.pump();
+    await tap(tester, find.text('Bring it over from Spotify'));
   }
 
   testWidgets('refuses other links and brings a playlist over', (tester) async {
     final semantics = tester.ensureSemantics();
     await open(tester);
-    expect(find.text('Bring a Spotify playlist across'), findsOneWidget);
+    expect(find.text('Bring a playlist across'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'https://example.com');
     await tap(tester, find.text('Bring it over'));
-    expect(find.textContaining('not a Spotify playlist link'), findsOneWidget);
+    expect(find.textContaining('not a playlist link'), findsOneWidget);
 
     await bringOver(tester);
     expect(find.text('From Spotify'), findsOneWidget);
@@ -176,7 +185,7 @@ void main() {
     expect(find.text('Update from Spotify'), findsOneWidget);
     await tap(tester, find.text('Remove'));
     await tap(tester, find.text('Remove it'));
-    expect(find.text('Bring a Spotify playlist across'), findsOneWidget);
+    expect(find.text('Bring a playlist across'), findsOneWidget);
     semantics.dispose();
   });
 
@@ -400,12 +409,94 @@ void main() {
 
     await open(tester);
     await share('Listen: https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC');
-    expect(find.textContaining('Only public Spotify playlists'), findsOneWidget);
+    expect(find.textContaining('Only Spotify and YouTube playlists'), findsOneWidget);
     await share('My mix https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc');
     expect(find.text('From Spotify'), findsOneWidget);
     expect(find.text('3 songs, 13 min'), findsOneWidget);
     semantics.dispose();
   });
+
+  testWidgets('a YouTube link is pasted, named and brought over', (tester) async {
+    final semantics = tester.ensureSemantics();
+    String? copied;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      SystemChannels.platform,
+      (call) async => call.method == 'Clipboard.getData' && copied != null ? {'text': copied} : null,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(SystemChannels.platform, null),
+    );
+    await open(tester);
+    await tap(tester, find.text('Paste'));
+    expect(find.textContaining('nothing to paste'), findsOneWidget);
+    copied = 'https://youtu.be/kPa7bsKwL-c';
+    await tap(tester, find.text('Paste'));
+    expect(find.textContaining('nothing to paste'), findsNothing);
+    await tap(tester, label('Empty the field'));
+    copied = 'https://youtube.com/playlist?list=PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj&si=x';
+    await tap(tester, find.text('Paste'));
+    expect(find.textContaining('nothing to paste'), findsNothing);
+    await tap(tester, label('Empty the field'));
+    expect(find.text('Bring it over'), findsOneWidget);
+    await tap(tester, find.text('Paste'));
+    await tap(tester, find.text('Bring it over from YouTube'));
+    expect(find.text('From YouTube'), findsOneWidget);
+    expect(find.text('Yellow'), findsOneWidget);
+    await tap(tester, label('Playlist options'));
+    expect(find.text('Update from YouTube'), findsOneWidget);
+    semantics.dispose();
+  });
+
+  // Newer phones draw their own buttons on top of the app.
+  for (final (name, size, bars, scale) in const [
+    ('a small phone', Size(360, 640), FakeViewPadding(top: 24, bottom: 48), 1.0),
+    ('a phone with larger text', Size(360, 740), FakeViewPadding(top: 32, bottom: 48), 1.3),
+    ('a tall phone', Size(412, 915), FakeViewPadding(top: 36, bottom: 24), 1.0),
+    ('a phone on its side', Size(800, 360), FakeViewPadding(left: 32, top: 24, right: 48), 1.0),
+    ('a tablet', Size(1280, 800), FakeViewPadding(top: 24, bottom: 48), 1.0),
+  ]) {
+    testWidgets('nothing lies under the buttons of $name', (tester) async {
+      final semantics = tester.ensureSemantics();
+      WebViewPlatform.instance = FakeWebViews();
+      tester.view.padding = tester.view.viewPadding = bars;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final backend = _Memory();
+      await backend.createPlaylist('Mine');
+      backend.lists['Mine'] = [for (var i = 0; i < 30; i++) _track('s$i', 'Song $i')];
+      final player = Player();
+      await open(tester, size: size, backend: backend, player: player);
+      final free = Rect.fromLTRB(bars.left, 0, size.width - bars.right, size.height - bars.bottom);
+
+      void check(String where, {List<String> shown = const []}) {
+        // What can be touched: every button that is on the screen at all.
+        for (final e in find.byType(RoundButton).hitTestable().evaluate()) {
+          final box = e.renderObject! as RenderBox;
+          final middle = box.localToGlobal(box.size.center(Offset.zero));
+          expect(free.contains(middle), isTrue, reason: '${(e.widget as RoundButton).label}, $where');
+        }
+        for (final text in shown) {
+          final place = tester.getRect(find.text(text).last);
+          expect(free.expandToInclude(place), free, reason: '$text, $where');
+        }
+      }
+
+      check('library', shown: ['Library', 'Search', 'Settings', 'Mine']);
+      await tap(tester, label('Add a playlist'));
+      check('adding', shown: ['Paste', 'Bring it over']);
+      await tap(tester, label('Add a playlist'));
+      await tap(tester, find.text('Mine').last);
+      player.start('Mine', backend.lists['Mine']!, 0);
+      await tester.pumpAndSettle();
+      check('playlist', shown: ['Play', 'Shuffle']);
+      player.setFull(true);
+      await tester.pumpAndSettle();
+      check('player');
+      expect(label('Shuffle').hitTestable(), findsWidgets);
+      if (size.height > 480) check('player', shown: ['Add to a list', 'Wrong video', 'Sleep timer']);
+      semantics.dispose();
+    });
+  }
 
   testWidgets('the typefaces come with the app', (tester) async {
     GoogleFonts.config.allowRuntimeFetching = false;

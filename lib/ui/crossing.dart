@@ -8,7 +8,7 @@ import '../state/library.dart';
 import 'sea.dart';
 import 'theme.dart';
 
-/// Import progress, drawn as a ferry on its way from Spotify. The position is the real share of songs.
+/// Import progress, drawn as a ferry on its way from where the playlist was. The position is the real share of songs.
 class Crossing extends StatelessWidget {
   const Crossing(this.playlist, {super.key, required this.tide});
   final Playlist playlist;
@@ -19,7 +19,8 @@ class Crossing extends StatelessWidget {
     final across = playlist.tracks - playlist.pending;
     final share = playlist.tracks == 0 ? 0.0 : across / playlist.tracks;
     final reading = playlist.status == ImportStatus.queued;
-    final text = reading ? 'Reading the playlist from Spotify' : '$across of ${playlist.tracks} songs across';
+    final from = playlist.from?.source.label ?? '';
+    final text = reading ? 'Reading the playlist from $from' : '$across of ${playlist.tracks} songs across';
     final still = MediaQuery.disableAnimationsOf(context);
     return ClipRRect(
       borderRadius: BorderRadius.circular(20),
@@ -45,9 +46,9 @@ class Crossing extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  const Row(
+                  Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [Text('Spotify'), Text('Mixferry')],
+                    children: [Text(from), const Text('Mixferry')],
                   ),
                   const SizedBox(height: 4),
                   Text(

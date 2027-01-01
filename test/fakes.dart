@@ -2,11 +2,14 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:mixferry/core/playlist_link.dart';
 
 typedef FakeSong = ({String id, String title, String artist, int seconds});
 
 const playlistId = '37i9dQZF1DXcBWIGoYBM5M';
 const playlistLink = 'https://open.spotify.com/playlist/$playlistId';
+const spotifyList = PlaylistLink(Source.spotify, playlistId);
+const youtubeList = PlaylistLink(Source.youtube, 'PLMC9KNkIncKtPzgY-5rmhvj7fax8fdxoj');
 const songs = <FakeSong>[
   (id: 'aaaaaaaaaaa', title: 'Yellow', artist: 'Coldplay', seconds: 267),
   (id: 'bbbbbbbbbbb', title: 'Clocks', artist: 'Coldplay', seconds: 307),
@@ -41,6 +44,15 @@ class FakeSites {
   /// The songs that YouTube Music knows.
   List<FakeSong> music = songs;
 
+  /// The pages of the YouTube playlist. Null: it is private.
+  List<List<FakeSong>>? youtubePages = [songs];
+
+  /// What YouTube says about the number of its entries.
+  int youtubeTotal = songs.length;
+
+  /// An album has no name of its own in the answer.
+  bool youtubeAlbum = false;
+
   /// The ordinary videos that YouTube knows.
   List<FakeSong> videos = const [];
 
@@ -51,6 +63,76 @@ class FakeSites {
   /// Videos that YouTube does not allow in other apps.
   final blocked = <String>{};
   int searches = 0;
+
+  http.Response _youtubePlaylist(Map<String, dynamic> body) {
+    final pages = youtubePages;
+    if (pages == null) return _json({'responseContext': <String, Object?>{}});
+    final at = int.parse(body['continuation'] as String? ?? '0');
+    final entries = [
+      for (final s in pages[at])
+        {
+          'musicResponsiveListItemRenderer': {
+            // A removed video is still an entry, without a video.
+            if (s.seconds > 0) 'playlistItemData': {'videoId': s.id},
+            'flexColumns': [
+              _column([_run(s.title)]),
+              _column([_run(s.artist)]),
+              _column([_run('Parachutes', 'MUSIC_PAGE_TYPE_ALBUM')]),
+            ],
+            'fixedColumns': [
+              if (s.seconds > 0)
+                {
+                  'musicResponsiveListItemFixedColumnRenderer': {
+                    'text': {
+                      'runs': [_run('${s.seconds ~/ 60}:${(s.seconds % 60).toString().padLeft(2, '0')}')],
+                    },
+                  },
+                },
+            ],
+          },
+        },
+      if (at + 1 < pages.length)
+        {
+          'continuationItemRenderer': {
+            'continuationEndpoint': {
+              'continuationCommand': {'token': '${at + 1}'},
+            },
+          },
+        },
+    ];
+    if (at > 0) {
+      return _json({
+        'onResponseReceivedActions': [
+          {
+            'appendContinuationItemsAction': {'continuationItems': entries},
+          },
+        ],
+      });
+    }
+    return _json({
+      'contents': [
+        if (!youtubeAlbum)
+          {
+            'musicResponsiveHeaderRenderer': {
+              'title': {
+                'runs': [_run('Road trip')],
+              },
+              'facepile': {
+                'avatarStackViewModel': {
+                  'text': {'content': 'Ada'},
+                },
+              },
+              'secondSubtitle': {
+                'runs': [_run('1,204 views'), _run(' • '), _run('$youtubeTotal tracks')],
+              },
+            },
+          },
+        {
+          'musicPlaylistShelfRenderer': {'contents': entries},
+        },
+      ],
+    });
+  }
 
   late final client = MockClient((request) async {
     if (offline) throw http.ClientException('offline');
@@ -84,6 +166,10 @@ class FakeSites {
         final page = '<script id="__NEXT_DATA__" type="application/json">${jsonEncode(state)}</script>';
         return http.Response.bytes(utf8.encode(page), 200);
       case 'music.youtube.com':
+        if (request.url.path.endsWith('/browse')) {
+          if (youtubeStatus != 200) return http.Response('', youtubeStatus);
+          return _youtubePlaylist(jsonDecode(request.body) as Map<String, dynamic>);
+        }
         searches++;
         if (youtubeStatus != 200) return http.Response('', youtubeStatus);
         final query = (jsonDecode(request.body)['query'] as String).toLowerCase();

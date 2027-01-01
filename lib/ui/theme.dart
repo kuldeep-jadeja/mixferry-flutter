@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// The colours around the playlists. The playlists bring their own: see [Tide].
 class Palette extends ThemeExtension<Palette> {
@@ -100,6 +101,15 @@ class Tide {
 
   static Tide of(int? colour) => colour == null ? harbour : all[colour];
 }
+
+/// White or dark signs next to the clock of the phone. The bottom of the app is always dark, and so are
+/// the phone's own buttons there.
+SystemUiOverlayStyle systemBars({required bool isDark}) =>
+    (isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(
+      systemNavigationBarColor: Tide.ink,
+      systemNavigationBarIconBrightness: Brightness.light,
+      systemNavigationBarContrastEnforced: false,
+    );
 
 /// The painted letters of titles. They have one weight.
 extension DisplayOf on BuildContext {

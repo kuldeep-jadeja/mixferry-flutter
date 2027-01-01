@@ -64,6 +64,7 @@ class _ShellState extends State<Shell> {
     // A phone on its side has no height for a player under the page.
     final beside = !wide && hasPlayer && width >= 600 && height < 480;
     final full = context.select<Player, bool>((p) => p.full) && hasPlayer && !wide;
+    final bars = MediaQuery.paddingOf(context);
     final nav = context.read<Nav>();
     final listId = context.select<Player, String?>((p) => p.listId);
     final isDark = Tide.of(context.select<Library, int?>((l) => l.colourOf(listId))).isDark;
@@ -82,56 +83,90 @@ class _ShellState extends State<Shell> {
       },
       child: AnnotatedRegion<SystemUiOverlayStyle>(
         // The pages say this for themselves; this is for the large player.
-        value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+        value: systemBars(isDark: isDark),
         child: Scaffold(
           // The page moves up for the keyboard; the player stays behind it.
           resizeToAvoidBottomInset: false,
-          body: CustomMultiChildLayout(
-            delegate: _Layout(
-              wide: wide,
-              beside: beside,
-              full: full,
-              side: width > 1240 ? 232 : 200,
-              playerSide: !hasPlayer
-                  ? 0
-                  : width > 1240
-                  ? 392
-                  : wide
-                  ? 332
-                  : 300 + MediaQuery.paddingOf(context).right,
-              keyboard: MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            children: [
-              LayoutId(
-                id: _Part.main,
-                child: ExcludeSemantics(
-                  excluding: full,
-                  child: ExcludeFocus(
-                    excluding: full,
-                    child: Navigator(key: nav.key, observers: [nav.observer], onGenerateRoute: nav.build),
+          backgroundColor: Tide.ink,
+          // Newer phones draw their own buttons on top of the app. Nothing of the app may be there, in any
+          // layout, so the whole app ends above them.
+          body: Padding(
+            padding: EdgeInsets.only(bottom: bars.bottom),
+            child: MediaQuery.removePadding(
+              context: context,
+              removeBottom: true,
+              child: CustomMultiChildLayout(
+                delegate: _Layout(
+                  wide: wide,
+                  beside: beside,
+                  full: full,
+                  side: (width > 1240 ? 232 : 200) + bars.left,
+                  playerSide: !hasPlayer
+                      ? 0
+                      : (width > 1240
+                                ? 392
+                                : wide
+                                ? 332
+                                : 300) +
+                            bars.right,
+                  keyboard: MediaQuery.viewInsetsOf(context).bottom,
+                ),
+                children: [
+                  LayoutId(
+                    id: _Part.main,
+                    child: ExcludeSemantics(
+                      excluding: full,
+                      child: ExcludeFocus(
+                        excluding: full,
+                        // What stands next to the page already keeps clear of that side.
+                        child: _Inside(
+                          left: wide,
+                          right: hasPlayer && (wide || beside),
+                          child: Navigator(
+                            key: nav.key,
+                            observers: [nav.observer],
+                            onGenerateRoute: nav.build,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
-                ),
+                  LayoutId(
+                    id: _Part.menu,
+                    child: ExcludeSemantics(
+                      excluding: full,
+                      child: wide ? const _Sidebar() : _Inside(right: beside, child: const _Bar()),
+                    ),
+                  ),
+                  LayoutId(
+                    id: _Part.player,
+                    child: PlayerPanel(
+                      shape: full
+                          ? PanelShape.full
+                          : wide || beside
+                          ? PanelShape.side
+                          : PanelShape.bottom,
+                    ),
+                  ),
+                ],
               ),
-              LayoutId(
-                id: _Part.menu,
-                child: ExcludeSemantics(excluding: full, child: wide ? const _Sidebar() : const _Bar()),
-              ),
-              LayoutId(
-                id: _Part.player,
-                child: PlayerPanel(
-                  shape: full
-                      ? PanelShape.full
-                      : wide || beside
-                      ? PanelShape.side
-                      : PanelShape.bottom,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
+}
+
+/// A part of the screen that does not reach the left or the right edge.
+class _Inside extends StatelessWidget {
+  const _Inside({this.left = false, this.right = false, required this.child});
+  final bool left, right;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      MediaQuery.removePadding(context: context, removeLeft: left, removeRight: right, child: child);
 }
 
 class _Layout extends MultiChildLayoutDelegate {

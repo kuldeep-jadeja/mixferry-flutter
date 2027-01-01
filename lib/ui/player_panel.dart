@@ -258,7 +258,9 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   /// Under the page of a phone: the picture, the song and the most used buttons. The ferry sails below.
   Widget _dock(BuildContext context, Player player, Track track, Tide tide, Widget video) {
-    const left = 14.0, cover = 72.0, textLeft = left + cover + 14, ferry = 26.0;
+    const cover = 72.0, ferry = 26.0;
+    final bars = MediaQuery.paddingOf(context);
+    final left = 14 + bars.left, textLeft = left + cover + 14;
     // Large letters get the height that they need.
     final scale = MediaQuery.textScalerOf(context).scale;
     final double names = scale(19) * 1.16 + scale(14) * 1.4, problem = 2 * scale(13) * 1.5;
@@ -322,7 +324,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
               ),
               Positioned(
                 left: textLeft,
-                right: 10,
+                right: 10 + bars.right,
                 top: 8,
                 bottom: 26,
                 child: Row(
@@ -427,7 +429,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
       color: tide.base,
       child: SafeArea(
         left: false,
-        bottom: false,
         child: LayoutBuilder(
           builder: (context, box) => Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -435,7 +436,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
               SizedBox(
                 height: showsVideo
                     ? max(200, box.maxWidth * 9 / 16)
-                    : min(box.maxWidth, max(150, box.maxHeight * 0.4)),
+                    : _pictureHeight(context, track, box.biggest),
                 child: _screen(track, tide, video, showsVideo: showsVideo),
               ),
               Expanded(child: _below(context, player, track, tide)),
@@ -485,7 +486,6 @@ class _PlayerPanelState extends State<PlayerPanel> {
     return ColoredBox(
       color: tide.base,
       child: SafeArea(
-        bottom: false,
         child: onItsSide
             ? Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -507,20 +507,48 @@ class _PlayerPanelState extends State<PlayerPanel> {
                   ),
                 ],
               )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  bar,
-                  SizedBox(
-                    height: showsVideo
-                        ? max(200, min(size.width * 9 / 16, size.height * 0.45))
-                        : min(size.width, size.height * 0.4),
-                    child: screen,
-                  ),
-                  Expanded(child: _below(context, player, track, tide)),
-                ],
+            : LayoutBuilder(
+                builder: (context, box) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    bar,
+                    SizedBox(
+                      height: showsVideo
+                          ? max(200, min(size.width * 9 / 16, size.height * 0.45))
+                          : _pictureHeight(context, track, Size(box.maxWidth, box.maxHeight - 52)),
+                      child: screen,
+                    ),
+                    Expanded(child: _below(context, player, track, tide)),
+                  ],
+                ),
               ),
       ),
+    );
+  }
+
+  static bool _isLow(BuildContext context) => MediaQuery.sizeOf(context).height < 480;
+
+  /// The picture gives way, so that on every phone the buttons under it are on the screen at once.
+  /// [room] is for the picture and everything in [_below].
+  double _pictureHeight(BuildContext context, Track track, Size room) {
+    final scaler = MediaQuery.textScalerOf(context);
+    final low = _isLow(context);
+    final title = TextPainter(
+      text: TextSpan(text: track.title, style: context.display(low ? 20 : 36)),
+      maxLines: low ? 1 : 2,
+      textDirection: Directionality.of(context),
+      textScaler: scaler,
+    )..layout(maxWidth: max(0, room.width - 40));
+    final names = (low ? 10 : 18) + title.height + scaler.scale(low ? 14 : 17) * 1.4;
+    title.dispose();
+    final time = 68 + scaler.scale(15) * 4 / 3;
+    const buttons = 92.0;
+    // On a phone on its side there is no room for these; they are a small pull away.
+    final label = scaler.scale(13) * 4 / 3;
+    final tools = low ? 0 : 82 + label * (label > 20 ? 2 : 1);
+    return min(
+      room.width,
+      max(low ? 88 : 132, min(room.height * 0.46, room.height - names - time - buttons - tools)),
     );
   }
 
@@ -529,7 +557,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
   Widget _below(BuildContext context, Player player, Track track, Tide tide) {
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     // On a phone on its side, the buttons have to fit below the video.
-    final isLow = MediaQuery.sizeOf(context).height < 480;
+    final isLow = _isLow(context);
     // Its own overlay: a song that is dragged there must not float over the video.
     return Overlay.wrap(
       child: CustomScrollView(
@@ -588,7 +616,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
             child: Container(
               color: Tide.ink,
               // Room for the field of an open panel above the keyboard.
-              height: 24 + max(keyboard, MediaQuery.paddingOf(context).bottom),
+              height: 24 + keyboard,
             ),
           ),
         ],
@@ -871,9 +899,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
                       child: Text('Up next', style: context.display(20).copyWith(color: Colors.white)),
                     ),
                   ),
-                  Text(
-                    songs.isEmpty ? 'Nothing yet' : songCount(songs.length),
-                    style: TextStyle(color: p.muted),
+                  Flexible(
+                    child: Text(
+                      songs.isEmpty ? 'Nothing yet' : songCount(songs.length),
+                      textAlign: TextAlign.end,
+                      style: TextStyle(color: p.muted),
+                    ),
                   ),
                 ],
               ),

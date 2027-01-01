@@ -1,12 +1,13 @@
 # Mixferry (Flutter app)
 
-Paste a public Spotify playlist link. Mixferry finds each song on YouTube and plays the list in a YouTube player. You can also search for a single song, play it, and save it in a playlist of your own, in the order you like.
+Paste the link of a public Spotify or YouTube playlist. Mixferry finds the songs of Spotify on YouTube and plays the list in a YouTube player. You can also search for a single song, play it, and save it in a playlist of your own, in the order you like.
 
 This is the Android and iOS app. The website, its worker and the database live in a separate repository.
 
 ## Features
 
 - Bring over a public Spotify playlist from its link, and update it later. On Android you can also share the playlist from Spotify to Mixferry.
+- Bring over a public or unlisted YouTube or YouTube Music playlist in the same way (on-phone mode only). Its videos can play at once, because there is nothing to search for.
 - Search for songs and save them in your own playlists. Rename, reorder and remove as you like.
 - Choose the video yourself when a song has none or the wrong one (on-phone mode only).
 - Play queue with shuffle, repeat all and repeat one. "Up next" shows what follows: tap, drag or take out songs, or add one with "Play next" and "Add to queue".
@@ -65,8 +66,8 @@ Imports and searches are answered only while the website's worker is running.
 
 ```
 lib/
-  core/    Matching rules, song keys, Spotify links and the play queue. No network.
-  data/    The two backends, the Spotify reader and the YouTube search.
+  core/    Matching rules, song keys, playlist links and the play queue. No network.
+  data/    The two backends, the Spotify reader, and the YouTube search and playlist reader.
   state/   Library, player, search and settings (provider).
   ui/      Screens, player, theme and widgets.
 android/   Background web view and the media playback service.
@@ -98,6 +99,7 @@ Android release builds are still signed with the debug key. Add your own signing
 
 - **Spotify reading is unofficial.** The first 100 songs come from the public embed page. Longer playlists need an API that often refuses; then only the first 100 are imported. The app stops at about 2,000 songs.
 - **YouTube search is unofficial.** Google blocks an address that searches too fast. The app rests about three seconds between songs, and pauses for 5 minutes to 1 hour after a refusal, so a long playlist takes a while to match.
+- **Reading a YouTube playlist is unofficial too.** Private lists, "Watch later", liked videos and the mixes that YouTube makes up cannot be read. Live streams and removed videos are left out. A video whose owner does not allow it in other apps is skipped while playing.
 - **Some songs get no video.** When no result is close enough in title, artist and length, the song is marked as not found instead of playing the wrong one. You can then choose a video yourself.
-- **Sharing from Spotify works on Android only.** iOS needs a share extension, which has to be made in Xcode.
+- **Sharing from Spotify or YouTube works on Android only.** iOS needs a share extension, which has to be made in Xcode.
 - **Hidden and background playback break YouTube's rules.** The small player, and the large one while it shows the image, cover YouTube's video. The app also keeps the video running in the background. YouTube's terms for embedded players allow neither. Review this before you publish to an app store.

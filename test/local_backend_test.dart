@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mixferry/core/playlist_link.dart';
 import 'package:mixferry/data/backend.dart';
 import 'package:mixferry/data/local_backend.dart';
 import 'package:mixferry/data/models.dart';
@@ -47,7 +48,7 @@ void main() {
 
   test('imports a playlist, finds the videos and keeps both', () async {
     var b = await open();
-    final id = await b.requestImport(playlistId);
+    final id = await b.requestImport(spotifyList);
     final p = await settled(b, id);
     expect((p.title, p.madeBy, p.tracks, p.noMatch, p.sourceTotal), ('My mix', 'Kai', 3, 0, 3));
     final tracks = await b.fetchTracks(id);
@@ -62,26 +63,91 @@ void main() {
   test('says when a song has no video, and tries again on an update', () async {
     sites.music = songs.take(2).toList();
     final b = await open();
-    final id = await b.requestImport(playlistId);
+    final id = await b.requestImport(spotifyList);
     expect((await settled(b, id)).noMatch, 1);
     sites.music = songs;
-    expect(await b.requestImport(playlistId), id);
+    expect(await b.requestImport(spotifyList), id);
     expect((await settled(b, id)).noMatch, 0);
   });
 
   test('a private playlist fails with a reason', () async {
     sites.playlist = null;
     final b = await open();
-    final p = await settled(b, await b.requestImport(playlistId));
+    final p = await settled(b, await b.requestImport(spotifyList));
     expect(p.status, ImportStatus.failed);
     expect(p.error, contains('public on Spotify'));
+  });
+
+  test('a YouTube playlist is ready to play at once, with all its pages', () async {
+    sites.youtubePages = [
+      songs.take(2).toList(),
+      [
+        (id: 'ddddddddddd', title: 'Coldplay - Fix You (Official Video)', artist: 'Coldplay', seconds: 295),
+        (id: 'gone', title: 'Deleted video', artist: '', seconds: 0),
+      ],
+    ];
+    sites.youtubeTotal = 4;
+    var b = await open();
+    final id = await b.requestImport(youtubeList);
+    final p = await settled(b, id);
+    expect((p.title, p.madeBy, p.tracks, p.noMatch, p.sourceTotal), ('Road trip', 'Ada', 3, 0, 4));
+    expect((p.from, p.isOwn), (youtubeList, false));
+    expect(sites.searches, 0, reason: 'every entry is a video already');
+    final tracks = await b.fetchTracks(id);
+    expect(tracks.map((t) => t.title), ['Yellow', 'Clocks', 'Fix You']);
+    expect((tracks.first.artists.single, tracks.first.album), ('Coldplay', 'Parachutes'));
+    expect(tracks.last.youtubeId, 'ddddddddddd');
+    expect(b.canChooseVideo(tracks.first), isFalse);
+
+    // It is known again after a restart and from a backup, and an update does not make a second one.
+    final backup = await b.backUp!();
+    await b.flush();
+    b = await open();
+    sites.youtubePages = [songs];
+    expect(await b.requestImport(youtubeList), id);
+    expect((await settled(b, id)).tracks, 3);
+    expect(await b.restore!(backup), 0);
+    await b.removePlaylist(id);
+    expect(await b.restore!(backup), 1);
+    expect((await b.fetchLibrary()).single.from, youtubeList);
+  });
+
+  test('an album of YouTube Music takes its name from its songs', () async {
+    sites.youtubeAlbum = true;
+    final b = await open();
+    final p = await settled(b, await b.requestImport(youtubeList));
+    expect((p.title, p.madeBy, p.tracks, p.sourceTotal), ('Parachutes', 'Coldplay', 3, 3));
+  });
+
+  test('an answer that was cut off does not shorten a YouTube playlist', () async {
+    final b = await open();
+    final id = await b.requestImport(youtubeList);
+    await settled(b, id);
+    sites.youtubePages = [songs.take(1).toList()];
+    sites.youtubeTotal = 200;
+    await b.requestImport(youtubeList);
+    expect((await settled(b, id)).tracks, 3);
+    // With the whole answer, songs that were taken out go away.
+    sites.youtubeTotal = 1;
+    await b.requestImport(youtubeList);
+    expect((await settled(b, id)).tracks, 1);
+  });
+
+  test('says why a YouTube playlist cannot come across', () async {
+    final b = await open();
+    await expectLater(b.requestImport(const PlaylistLink(Source.youtube, 'WL')), says('Only you'));
+    expect(await b.fetchLibrary(), isEmpty);
+    sites.youtubePages = null;
+    final p = await settled(b, await b.requestImport(youtubeList));
+    expect(p.status, ImportStatus.failed);
+    expect(p.error, contains('public or unlisted on YouTube'));
   });
 
   test('goes on after the app was closed in the middle', () async {
     // YouTube refuses, so the songs are still waiting when the app closes.
     sites.youtubeStatus = 429;
     var b = await open();
-    final id = await b.requestImport(playlistId);
+    final id = await b.requestImport(spotifyList);
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect((await b.fetchLibrary()).single.pending, 3);
     expect(sites.searches, 1, reason: 'a refusal must stop the searching');
@@ -94,7 +160,7 @@ void main() {
   test('being offline does not turn songs into "no video"', () async {
     final b = await open();
     sites.youtubeStatus = 200;
-    final id = await b.requestImport(playlistId);
+    final id = await b.requestImport(spotifyList);
     while ((await b.fetchLibrary()).single.status == ImportStatus.queued) {
       await Future<void>.delayed(const Duration(milliseconds: 1));
     }
@@ -118,7 +184,7 @@ void main() {
   test('the user can choose the video of a song', () async {
     sites.music = songs.take(2).toList();
     var b = await open();
-    final id = await b.requestImport(playlistId);
+    final id = await b.requestImport(spotifyList);
     await settled(b, id);
     final halo = (await b.fetchTracks(id)).last;
     expect((halo.status, b.canChooseVideo(halo)), (TrackStatus.noMatch, true));
@@ -135,7 +201,7 @@ void main() {
     await b.flush();
     sites.music = songs;
     b = await open();
-    await b.requestImport(playlistId);
+    await b.requestImport(spotifyList);
     await settled(b, id);
     expect((await b.fetchTracks(id)).last.youtubeId, 'bbbbbbbbbbb');
   });
@@ -179,7 +245,7 @@ void main() {
     await expectLater(b.renamePlaylist(id, '  '), says('1 to 100'));
 
     // The same video from Spotify counts as the same song.
-    final imported = await b.requestImport(playlistId);
+    final imported = await b.requestImport(spotifyList);
     await settled(b, imported);
     final yellow = (await b.fetchTracks(imported)).first;
     expect(await b.addTrack(id, yellow.id), isFalse);
@@ -190,7 +256,7 @@ void main() {
 
   test('a backup brings back what is missing, and changes nothing else', () async {
     final b = await open();
-    final id = await b.requestImport(playlistId);
+    final id = await b.requestImport(spotifyList);
     await settled(b, id);
     final mine = await b.createPlaylist('Mine');
     await b.addTrack(mine, (await b.fetchTracks(id)).first.id);
@@ -239,14 +305,14 @@ void main() {
 
   test('a backup takes the place of an import that failed', () async {
     var b = await open();
-    final id = await b.requestImport(playlistId);
+    final id = await b.requestImport(spotifyList);
     await settled(b, id);
     final text = await b.backUp!();
     await b.flush();
     await file.delete();
     sites.playlist = null;
     b = await open();
-    expect((await settled(b, await b.requestImport(playlistId))).status, ImportStatus.failed);
+    expect((await settled(b, await b.requestImport(spotifyList))).status, ImportStatus.failed);
     expect(await b.restore!(text), 1);
     expect((await b.fetchLibrary()).single.tracks, 3);
   });

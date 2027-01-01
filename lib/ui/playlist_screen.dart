@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart' hide Page;
 import 'package:provider/provider.dart';
 
+import '../core/playlist_link.dart';
 import '../core/text.dart';
 import '../data/backend.dart';
 import '../data/edits.dart';
@@ -220,17 +221,21 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
           Block(
             top: 16,
             child: Notice(
-              'Spotify let us read only the first ${playlist.tracks} songs. '
+              '${playlist.from!.source.label} let us read only the first ${playlist.tracks} songs. '
               'If the playlist is longer, update it again later.',
             ),
           ),
         if (imported && unread > 0)
           Block(
             top: 16,
-            child: Notice(
-              '$unread of ${playlist.sourceTotal} entries on Spotify are not here: removed songs, '
-              'local files, podcasts, or beyond the 2000 song limit.',
-            ),
+            child: Notice(switch (playlist.from?.source) {
+              Source.youtube =>
+                '$unread of ${playlist.sourceTotal} entries on YouTube are not here: private or removed '
+                    'videos, live streams, or beyond the 2000 song limit.',
+              _ =>
+                '$unread of ${playlist.sourceTotal} entries on Spotify are not here: removed songs, '
+                    'local files, podcasts, or beyond the 2000 song limit.',
+            }),
           ),
         if (shown != null && shown.isNotEmpty) ...[
           const SliverToBoxAdapter(child: SizedBox(height: 14)),
@@ -410,7 +415,7 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
   }
 
   void _update() => _act(() async {
-    await _library.backend.requestImport(_library.find(widget.id)!.spotifyId!);
+    await _library.backend.requestImport(_library.find(widget.id)!.from!);
     await _library.refresh();
     if (mounted) setState(() => _showsMore = false);
   });
@@ -443,7 +448,10 @@ class _PlaylistScreenState extends State<PlaylistScreen> {
                 }),
               )
             else
-              Pill('Update from Spotify', onPressed: playlist.isMoving ? null : _update),
+              Pill(
+                'Update from ${playlist.from!.source.label}',
+                onPressed: playlist.isMoving ? null : _update,
+              ),
             Pill('Remove', onPressed: () => setState(() => _removing = true)),
           ],
   );

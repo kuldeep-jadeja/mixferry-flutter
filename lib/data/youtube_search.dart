@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:http/http.dart' as http;
 
@@ -6,9 +7,10 @@ import '../core/match.dart';
 import '../core/text.dart';
 import 'backend.dart';
 import 'errors.dart';
+import 'models.dart';
 
 /*
- * YouTube's search is not an official interface.
+ * YouTube's search and its lists of songs are not an official interface.
  * It can change without notice, so everything that depends on it stays in this file.
  */
 
@@ -66,11 +68,22 @@ List<dynamic> _runs(dynamic item, int column) {
 String _text(Iterable<dynamic> runs) => runs.map((r) => r['text'] as String).join();
 
 String? _pageType(dynamic run) =>
-    run['navigationEndpoint']?['browseEndpoint']?['browseEndpointContextSupportedConfigs']
-            ?['browseEndpointContextMusicConfig']?['pageType']
+    run['navigationEndpoint']?['browseEndpoint']?['browseEndpointContextSupportedConfigs']?['browseEndpointContextMusicConfig']?['pageType']
         as String?;
 
-/// The songs in an answer of YouTube Music.
+final _size = RegExp(r'=(?:w\d+-h\d+|s\d+).*$');
+final _videoPicture = RegExp(r'^https://i\.ytimg\.com/vi/([^/]+)/');
+
+/// A picture in the size that the app shows.
+String? _picture(String? url) {
+  // The picture of a video comes with a signature that may not last.
+  final video = url == null ? null : _videoPicture.firstMatch(url)?[1];
+  if (video != null) return 'https://i.ytimg.com/vi/$video/mqdefault.jpg';
+  // Google's image server takes the size from the end of the address.
+  return url?.replaceFirst(_size, '=w226-h226-l90-rj');
+}
+
+/// The songs in an answer of YouTube Music: what a search found, or the entries of a playlist.
 List<Candidate> parseMusic(dynamic answer) {
   final songs = <Candidate>[];
   for (final item in _findAll(answer, 'musicResponsiveListItemRenderer')) {
@@ -80,7 +93,12 @@ List<Candidate> parseMusic(dynamic answer) {
         _findAll(item['overlay'], 'videoId').firstOrNull;
     final title = _text(_runs(item, 0));
     final about = _runs(item, 1);
-    final durationMs = about.map((r) => parseClock(r['text'] as String)).nonNulls.lastOrNull;
+    // A playlist has the album and the length in columns of their own.
+    final durationMs = about
+        .followedBy(_findAll(item['fixedColumns'], 'runs').expand((runs) => runs as List))
+        .map((r) => parseClock(r['text'] as String))
+        .nonNulls
+        .lastOrNull;
     if (id is! String || title.isEmpty || durationMs == null) continue;
     var artists = [
       for (final r in about)
@@ -100,11 +118,11 @@ List<Candidate> parseMusic(dynamic answer) {
         artists: artists,
         durationMs: durationMs,
         album: about
+            .followedBy(_runs(item, 2))
             .where((r) => _pageType(r) == 'MUSIC_PAGE_TYPE_ALBUM')
             .map((r) => r['text'] as String)
             .firstOrNull,
-        // Google's image server takes the size from the end of the address.
-        imageUrl: image?.replaceFirst(RegExp(r'=w\d+-h\d+.*$'), '=w226-h226-l90-rj'),
+        imageUrl: _picture(image),
       ),
     );
   }
@@ -133,6 +151,26 @@ List<Candidate> parseVideos(dynamic answer, List<String> artists) {
   return videos;
 }
 
+final _count = RegExp(r'^([\d,]+) (?:track|song|video)s?$');
+
+/// The name of a playlist and who made it. Null when the answer does not say, as for an album.
+({String title, String? madeBy, String? imageUrl, int? total})? parsePlaylistHead(dynamic answer) {
+  final head = _findAll(answer, 'musicResponsiveHeaderRenderer').firstOrNull;
+  if (head == null) return null;
+  List<dynamic> runs(String key) => head[key]?['runs'] as List? ?? const [];
+  final madeBy =
+      head['facepile']?['avatarStackViewModel']?['text']?['content'] as String? ??
+      _text(runs('straplineTextOne'));
+  final images = _findAll(head['thumbnail'], 'thumbnails').firstOrNull as List? ?? const [];
+  final total = runs('secondSubtitle').map((r) => _count.firstMatch(r['text'] as String)?[1]).nonNulls;
+  return (
+    title: _text(runs('title')),
+    madeBy: madeBy.isEmpty ? null : madeBy,
+    imageUrl: _picture(images.firstOrNull?['url'] as String?),
+    total: total.isEmpty ? null : int.parse(total.first.replaceAll(',', '')),
+  );
+}
+
 class YouTubeSearch {
   YouTubeSearch(this._client);
   final http.Client _client;
@@ -144,10 +182,16 @@ class YouTubeSearch {
     if (response.statusCode >= 500) throw UserError('YouTube answered ${response.statusCode}');
   }
 
-  Future<dynamic> _ask(String host, String name, String version, String query, String filter) async {
+  Future<dynamic> _ask(
+    String host,
+    String name,
+    String version,
+    String path,
+    Map<String, Object?> what,
+  ) async {
     final response = await _client
         .post(
-          Uri.https(host, '/youtubei/v1/search', {'prettyPrint': 'false'}),
+          Uri.https(host, '/youtubei/v1/$path', {'prettyPrint': 'false'}),
           headers: {
             'Content-Type': 'application/json',
             'User-Agent': 'Mozilla/5.0',
@@ -157,8 +201,7 @@ class YouTubeSearch {
             'context': {
               'client': {'clientName': name, 'clientVersion': version, 'hl': 'en', 'gl': 'US'},
             },
-            'query': query,
-            'params': filter,
+            ...what,
           }),
         )
         .timeout(const Duration(seconds: 15));
@@ -167,15 +210,21 @@ class YouTubeSearch {
     return jsonDecode(utf8.decode(response.bodyBytes));
   }
 
+  Future<dynamic> _askMusic(String path, Map<String, Object?> what) =>
+      _ask('music.youtube.com', 'WEB_REMIX', '1.20250310.01.00', path, what);
+
   Future<List<Candidate>> _music(String query, int limit) async => parseMusic(
-    await _ask(
-      'music.youtube.com', 'WEB_REMIX', '1.20250310.01.00', query, //
-      'EgWKAQIIAWoKEAkQBRAKEAMQBA==', // songs only
-    ),
+    await _askMusic('search', {
+      'query': query,
+      'params': 'EgWKAQIIAWoKEAkQBRAKEAMQBA==', // songs only
+    }),
   ).take(limit).toList();
 
   Future<List<Candidate>> _videos(String query, List<String> artists, int limit) async => parseVideos(
-    await _ask('www.youtube.com', 'WEB', '2.20250312.04.00', query, 'EgIQAQ=='), // videos only
+    await _ask('www.youtube.com', 'WEB', '2.20250312.04.00', 'search', {
+      'query': query,
+      'params': 'EgIQAQ==', // videos only
+    }),
     artists,
   ).take(limit).toList();
 
@@ -220,5 +269,69 @@ class YouTubeSearch {
     final known = {for (final s in songs) s.videoId};
     final videos = await _videos(query, const [], 8);
     return [...songs, ...videos.where((v) => !known.contains(v.videoId))];
+  }
+
+  /// A public or unlisted playlist, with at most [limit] songs. YouTube gives about 100 at a time.
+  /// Every entry is a video already, so there is nothing to search for.
+  Future<ImportedPlaylist> readPlaylist(String id, int limit) async {
+    final first = await _askMusic('browse', {'browseId': 'VL$id'});
+    final head = parsePlaylistHead(first);
+    // Only the playlist itself: YouTube can suggest other songs below it.
+    var page = _findAll(first, 'musicPlaylistShelfRenderer').firstOrNull?['contents'];
+    if (page == null) {
+      // YouTube gives the same empty answer for a private playlist and for one that is not there.
+      if (first['contents'] == null) {
+        throw const PermanentError('Playlist not found. Make sure it is public or unlisted on YouTube.');
+      }
+      throw const UserError("YouTube's answer has changed: no playlist found in it");
+    }
+    final songs = <Candidate>[];
+    var entries = 0;
+    while (page is List) {
+      songs.addAll(parseMusic(page));
+      final count = page.where((e) => e['musicResponsiveListItemRenderer'] != null).length;
+      entries += count;
+      final next = count == 0
+          ? null
+          : _findAll(page.last['continuationItemRenderer'], 'token').firstOrNull as String?;
+      if (next == null || entries >= limit) break;
+      page = _findAll(await _askMusic('browse', {'continuation': next}), 'continuationItems').firstOrNull;
+      // Half a playlist must not look like a whole one.
+      if (page == null) throw const UserError('YouTube did not give the rest of the playlist');
+    }
+    if (songs.isEmpty) throw const PermanentError('This playlist has no videos that can be played.');
+    // An album comes without a head, but its songs say what it is.
+    final album = songs.first.album;
+    final isAlbum = album != null && songs.every((s) => s.album == album);
+    final title = head?.title ?? '';
+    final total = max(head?.total ?? 0, entries);
+    // Much less than YouTube promised: the answer may have been cut off.
+    final isCut = entries < limit && total > entries * 1.1 + 5;
+    return ImportedPlaylist(
+      title: title.isNotEmpty
+          ? title
+          : isAlbum
+          ? album
+          : 'YouTube playlist',
+      madeBy: head?.madeBy ?? (isAlbum ? songs.first.artists.firstOrNull : null),
+      imageUrl: head?.imageUrl ?? songs.first.imageUrl,
+      total: isCut ? null : total,
+      tracks: [for (final s in songs.take(limit)) _entry(s, head?.madeBy)],
+    );
+  }
+
+  static Track _entry(Candidate video, String? madeBy) {
+    final title = readVideoTitle(video.title, video.artists).title;
+    return Track(
+      id: 'youtube:${video.videoId}',
+      title: title.isEmpty ? video.title : title,
+      // The songs of an album do not repeat its artist.
+      artists: video.artists.isEmpty ? [?madeBy] : video.artists,
+      album: video.album,
+      durationMs: video.durationMs,
+      imageUrl: video.imageUrl ?? 'https://i.ytimg.com/vi/${video.videoId}/mqdefault.jpg',
+      status: TrackStatus.matched,
+      youtubeId: video.videoId,
+    );
   }
 }

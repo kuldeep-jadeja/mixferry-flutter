@@ -1,3 +1,5 @@
+import '../core/playlist_link.dart';
+
 enum ImportStatus { queued, imported, failed }
 
 enum TrackStatus {
@@ -10,11 +12,30 @@ enum TrackStatus {
   static TrackStatus of(Object? wire) => values.firstWhere((s) => s.wire == wire);
 }
 
+/// Where a stored playlist came from. Null for one that was made here.
+PlaylistLink? readSource(Map<String, dynamic> row) => switch (row) {
+  {'spotify_id': final String id} => PlaylistLink(Source.spotify, id),
+  {'youtube_id': final String id} => PlaylistLink(Source.youtube, id),
+  _ => null,
+};
+
+/// A playlist as its source gave it.
+class ImportedPlaylist {
+  const ImportedPlaylist({required this.title, this.madeBy, this.imageUrl, this.total, required this.tracks});
+  final String title;
+  final String? madeBy;
+  final String? imageUrl;
+
+  /// Null when there may be more songs than we could read.
+  final int? total;
+  final List<Track> tracks;
+}
+
 /// One line of the library, with counted progress.
 class Playlist {
   const Playlist({
     required this.id,
-    this.spotifyId,
+    this.from,
     this.title,
     this.madeBy,
     this.imageUrl,
@@ -28,7 +49,7 @@ class Playlist {
 
   factory Playlist.fromJson(Map<String, dynamic> row) => Playlist(
     id: row['id'] as String,
-    spotifyId: row['spotify_id'] as String?,
+    from: readSource(row),
     title: row['title'] as String?,
     madeBy: row['made_by'] as String?,
     imageUrl: row['image_url'] as String?,
@@ -43,7 +64,7 @@ class Playlist {
   final String id;
 
   /// Null for a playlist that was made here.
-  final String? spotifyId;
+  final PlaylistLink? from;
   final String? title;
   final String? madeBy;
   final String? imageUrl;
@@ -54,8 +75,8 @@ class Playlist {
   final int pending;
   final int noMatch;
 
-  /// Made here, not brought over from Spotify.
-  bool get isOwn => spotifyId == null;
+  /// Made here, not brought over.
+  bool get isOwn => from == null;
   bool get isMoving => status == ImportStatus.queued || pending > 0;
   String get name => title ?? 'New playlist';
 }

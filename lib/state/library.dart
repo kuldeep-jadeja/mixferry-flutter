@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/widgets.dart';
 
-import '../core/spotify_link.dart';
+import '../core/playlist_link.dart';
 import '../data/backend.dart';
 import '../data/edits.dart';
 import '../data/models.dart';
@@ -43,7 +43,7 @@ class Library extends ChangeNotifier {
   Sort? _arranged;
   String? error;
 
-  /// A problem with something from outside the app, such as a link that Spotify shared.
+  /// A problem with something from outside the app, such as a link that another app shared.
   String? notice;
 
   /// Grows when songs change in a way that the counts of a playlist do not show.
@@ -134,8 +134,8 @@ class Library extends ChangeNotifier {
     final link = findPlaylistLink(text);
     try {
       if (link == null) {
-        throw const UserError(
-          'Only public Spotify playlists can come across. What you shared is not a link to one.',
+        throw UserError(
+          'Only ${sourceNames('and')} playlists can come across. What you shared is not a link to one.',
         );
       }
       final id = await backend.requestImport(link);
@@ -147,6 +147,9 @@ class Library extends ChangeNotifier {
       return null;
     }
   }
+
+  /// "Spotify or YouTube".
+  String sourceNames(String word) => backend.sources.map((s) => s.label).join(' $word ');
 
   void dismissNotice() {
     notice = null;
